@@ -4,10 +4,50 @@ const express = require('express')
 const router = express.Router()
 const { requireAuth, authorize } = require('../auth')
 const assetStore = require('../db/assetStore')
+const customListsStore = require('../db/customListsStore')
 const embeddingStore = require('../ai/embeddingStore')
+
+/**
+ * Prüft den Asset-Typ gegen die aktuell konfigurierte Typenliste (#64).
+ * Vorher wurde jeder Wert angenommen — mit editierbaren Typen wäre das eine
+ * offene Tür für Tippfehler, die erst im UI als leere Zelle auffallen.
+ * Ein leerer Typ bleibt erlaubt: Bestandsdaten haben ihn, und das Formular
+ * erzwingt ihn nicht.
+ */
+async function checkType(req, res) {
+  const type = req.body.type
+  if (type === undefined || type === '') return true
+  const types = await customListsStore.getList('assetTypes') || []
+  if (types.some(t => t.id === type)) return true
+  res.status(400).json({
+    error: 'Unknown asset type',
+    type,
+    allowed: types.map(t => t.id),
+  })
+  return false
+}
+
+// Abhängigkeiten prüfen (unbekannte Ziele / Zyklen). Muss vor dem Schreiben
+// passieren — Express 4 fängt Fehler aus async-Handlern nicht selbst ab.
+async function checkDependencies(req, res, id) {
+  if (req.body.dependsOn === undefined) return true
+  const check = await assetStore.validateDependencies(id, req.body.dependsOn)
+  if (!check.ok) {
+    res.status(400).json({ error: check.error, unknown: check.unknown })
+    return false
+  }
+  req.body.dependsOn = check.dependsOn
+  return true
+}
 
 router.get('/assets/summary', requireAuth, authorize('reader'), async (req, res) => {
   res.json(await assetStore.getSummary())
+})
+
+// Knoten + Kanten für die Abhängigkeitsvisualisierung.
+// Muss vor '/assets/:id' stehen, sonst greift der Parameter-Match.
+router.get('/assets/graph', requireAuth, authorize('reader'), async (req, res) => {
+  res.json(await assetStore.getGraph())
 })
 
 router.get('/assets', requireAuth, authorize('reader'), async (req, res) => {
@@ -21,6 +61,8 @@ router.get('/assets/:id', requireAuth, authorize('reader'), async (req, res) => 
 })
 
 router.post('/assets', requireAuth, authorize('editor'), async (req, res) => {
+  if (!await checkType(req, res)) return
+  if (!await checkDependencies(req, res, null)) return
   const asset = await assetStore.create(req.body, { createdBy: req.user })
   await require('../db/auditStore').append({ user: req.user, action: 'create', resource: 'asset', detail: asset.name })
   embeddingStore.indexDoc({ ...asset, title: asset.name }, 'Asset', '#assets').catch(() => {})
@@ -28,6 +70,8 @@ router.post('/assets', requireAuth, authorize('editor'), async (req, res) => {
 })
 
 router.put('/assets/:id', requireAuth, authorize('editor'), async (req, res) => {
+  if (!await checkType(req, res)) return
+  if (!await checkDependencies(req, res, req.params.id)) return
   const updated = await assetStore.update(req.params.id, req.body, { changedBy: req.user })
   if (!updated) return res.status(404).json({ error: 'Not found' })
   await require('../db/auditStore').append({ user: req.user, action: 'update', resource: 'asset', detail: updated.name })

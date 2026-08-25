@@ -201,6 +201,13 @@ hr { border: none; border-top: 1px solid var(--border); margin: 0; }
 .sidebar-nav-list { padding: 0 8px; display: flex; flex-direction: column; gap: 1px; }
 .sidebar-nav-list li { list-style: none; }
 
+.sidebar-license-notice {
+  margin-top: auto; padding: 12px 16px; font-size: 10px; line-height: 1.5;
+  color: var(--text-disabled); text-align: center; border-top: 1px solid var(--border-subtle);
+}
+.sidebar-license-notice a { color: var(--text-disabled); text-decoration: underline; }
+.sidebar-license-notice a:hover { color: var(--text-subtle); }
+
 .sidebar-nav-item {
   display: flex; align-items: center; gap: 10px;
   padding: 8px 12px; border-radius: var(--radius-md);
@@ -733,6 +740,26 @@ hr { border: none; border-top: 1px solid var(--border); margin: 0; }
 .admin-lists-item     { display: flex; align-items: center; gap: 6px; }
 .admin-lists-item-input { font-size: 13px; }
 .admin-lists-item-id    { font-size: 13px; font-family: var(--font-mono, monospace); color: var(--text-subtle); }
+
+/* Schutzziel-Vorgaben je Asset-Typ (#64): vier schmale Stufenfelder in der Zeile */
+.admin-lists-hint     { font-size: 12.5px; color: var(--text-subtle); margin: 4px 0 10px; }
+.admin-prot-goal      { display: flex; align-items: center; gap: 3px; }
+.admin-prot-goal > span {
+  font-size: 11px; color: var(--text-subtle); width: 18px; text-align: right;
+  font-family: var(--font-mono, monospace);
+}
+.admin-lists-item-input { min-width: 150px; }
+.admin-prot-goal select { width: 52px; font-size: 12.5px; padding: 4px 6px; }
+
+/* Übersteuerungsschalter im Asset-Formular (#64 Teil 2) */
+.asset-prot-override {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--surface-raised, transparent); cursor: pointer;
+}
+.asset-prot-override small { width: 100%; color: var(--text-subtle); font-size: 12px; }
+.apf-from-type { color: var(--text-subtle); }
+.asset-prot-field select:disabled { opacity: .65; cursor: not-allowed; }
 
 /* ── Admin: Organisationsdaten ── */
 .org-settings-panel { padding: 4px 0 20px; max-width: 800px; }
@@ -1649,6 +1676,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 0; }
 .gdpr-fullpage {
   display: flex;
   flex-direction: column;
+  height: 100%;
+  overflow: hidden;
   padding: 0;
 }
 .gdpr-header {
@@ -1701,6 +1730,8 @@ hr { border: none; border-top: 1px solid var(--border); margin: 0; }
 }
 
 .gdpr-content {
+  flex: 1;
+  overflow-y: auto;
   padding: 20px 24px;
 }
 
@@ -2154,6 +2185,54 @@ tr.review-upcoming { background: rgba(234,179,8,.05); }
 .asset-category-section { margin-bottom:20px; }
 .asset-category-header { display:flex; align-items:center; gap:8px; font-weight:600; padding:8px 0; border-bottom:1px solid var(--border); margin-bottom:8px; }
 
+/* ── Schutzziele (CIA + Authentizität) — Issue #29 ───────────── */
+.asset-prot-chips { display:inline-flex; gap:4px; flex-wrap:wrap; }
+.asset-prot-chip { display:inline-flex; align-items:center; gap:2px; padding:1px 6px; border-radius:10px;
+  font-size:.72rem; font-weight:700; border:1px solid currentColor; font-variant-numeric:tabular-nums; cursor:help; }
+.asset-prot-chip.inherited { border-style:dashed; }
+.asset-prot-chip i { font-size:.7rem; opacity:.8; }
+.asset-prot-none { color:var(--text-subtle); font-size:.75rem; }
+
+.asset-prot-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; }
+.asset-prot-field { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-sm); padding:10px 12px; }
+.asset-prot-field .apf-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; }
+.asset-prot-field .apf-label { font-size:.82rem; font-weight:600; }
+.asset-prot-field .apf-letter { font-size:.7rem; font-weight:700; opacity:.55; letter-spacing:.05em; }
+.asset-prot-field .apf-inherit { font-size:.72rem; color:var(--text-subtle); margin-top:5px; display:block; }
+.asset-prot-hint { font-size:.75rem; color:var(--text-subtle); margin:0 0 12px; line-height:1.45; }
+
+/* ── Abhängigkeits-Auswahl ───────────────────────────────────── */
+.asset-dep-picker { border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); }
+.asset-dep-search { width:100%; border:0; border-bottom:1px solid var(--border); background:transparent; color:var(--text);
+  padding:8px 10px; font-size:.85rem; border-radius:var(--radius-sm) var(--radius-sm) 0 0; }
+.asset-dep-search:focus { outline:none; }
+.asset-dep-list { max-height:190px; overflow-y:auto; padding:4px; }
+.asset-dep-item { display:flex; align-items:center; gap:8px; padding:5px 8px; border-radius:var(--radius-sm); font-size:.83rem; cursor:pointer; }
+.asset-dep-item:hover { background:var(--surface-hover, rgba(255,255,255,.04)); }
+.asset-dep-item input { accent-color:var(--accent, #60a5fa); flex-shrink:0; }
+.asset-dep-item .adi-meta { color:var(--text-subtle); font-size:.74rem; margin-left:auto; }
+.asset-dep-empty { padding:10px; color:var(--text-subtle); font-size:.8rem; }
+.asset-dep-selected { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.asset-dep-tag { display:inline-flex; align-items:center; gap:6px; padding:2px 6px 2px 9px; border-radius:12px;
+  border:1px solid var(--border); background:var(--surface); font-size:.76rem; }
+.asset-dep-tag button { background:none; border:0; color:var(--text-subtle); cursor:pointer; padding:0 2px; font-size:.9rem; line-height:1; }
+.asset-dep-tag button:hover { color:var(--danger-text, #f87171); }
+
+/* ── Abhängigkeitsgraph ──────────────────────────────────────── */
+.asset-graph-wrap { border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--surface);
+  overflow:auto; position:relative; }
+/* margin:auto zentriert schmale Graphen; breitere scrollen stattdessen */
+.asset-graph-wrap canvas { display:block; margin:0 auto; cursor:pointer; }
+.asset-graph-legend { display:flex; flex-wrap:wrap; gap:14px; align-items:center; padding:10px 14px;
+  border-top:1px solid var(--border); font-size:.76rem; color:var(--text-subtle); }
+.asset-graph-legend .agl-item { display:inline-flex; align-items:center; gap:6px; }
+.asset-graph-legend .agl-swatch { width:12px; height:12px; border-radius:3px; border:1px solid currentColor; }
+.asset-graph-detail { border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--surface);
+  padding:14px 16px; margin-top:12px; }
+.asset-graph-detail h4 { margin:0 0 8px; font-size:.95rem; }
+.asset-graph-detail .agd-row { display:flex; gap:8px; align-items:baseline; font-size:.82rem; padding:3px 0; }
+.asset-graph-detail .agd-key { color:var(--text-subtle); min-width:130px; }
+
 /* ── Governance ──────────────────────────────────────────────── */
 .gov-table { width:100%; border-collapse:collapse; font-size:.85rem; }
 .gov-table th { text-align:left; padding:8px 10px; border-bottom:2px solid var(--border); color:var(--text-subtle); font-weight:600; font-size:.78rem; text-transform:uppercase; letter-spacing:.04em; }
@@ -2264,3 +2343,24 @@ tr.review-upcoming { background: rgba(234,179,8,.05); }
 .cvss-cve-label { font-size:.75rem; font-weight:600; color:var(--text-subtle); }
 .cvss-cve-chip { font-size:.72rem; background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:1px 7px; color:var(--text-subtle); font-family:monospace; }
 .cvss-detail-source-note { font-size:.72rem; color:var(--text-subtle); margin:0; }
+
+
+/* #61: Leseansicht, Export-Aktionen und gerenderte Richtlinien */
+.list-panel-actions { display: flex; align-items: center; gap: 6px; }
+.input-sm { font-size: 12.5px; padding: 4px 8px; }
+.tmpl-viewer {
+  border: 1px solid var(--border); border-radius: 6px; padding: 20px 22px;
+  min-height: 240px; max-height: 60vh; overflow-y: auto;
+  background: var(--surface, transparent); line-height: 1.65;
+}
+.tmpl-viewer h1 { font-size: 20px; margin: 0 0 12px; }
+.tmpl-viewer h2 { font-size: 16px; margin: 18px 0 8px; }
+.tmpl-viewer h3 { font-size: 14px; margin: 14px 0 6px; }
+.tmpl-viewer ul, .tmpl-viewer ol { padding-left: 22px; }
+.tmpl-viewer table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 13px; }
+.tmpl-viewer th, .tmpl-viewer td { border: 1px solid var(--border); padding: 5px 9px; text-align: left; }
+.tmpl-viewer th { background: var(--surface-raised, rgba(128,128,128,.08)); }
+.tmpl-viewer pre { background: var(--surface-raised, rgba(128,128,128,.08)); padding: 10px; border-radius: 4px; overflow-x: auto; }
+.tmpl-viewer code { background: var(--surface-raised, rgba(128,128,128,.08)); padding: 1px 4px; border-radius: 3px; }
+.tmpl-viewer blockquote { border-left: 3px solid var(--border); margin: 10px 0; padding: 2px 0 2px 12px; color: var(--text-subtle); }
+.tmpl-viewer a { color: var(--accent, #4c9aff); }

@@ -152,5 +152,5 @@ graph TD
 
 Deployment options:
 - **Direct**: `node server/index.js` — SSL via `SSL_CERT_FILE` + `SSL_KEY_FILE` in `.env`
-- **Docker**: `docker compose up -d --build`
-- **Reverse proxy**: nginx/Caddy in front, app on HTTP internally
+- **Docker**: `docker compose up -d --build`; optional `mariadb`/`postgres` services via Compose profiles (`--profile mariadb`/`--profile postgres`, see #42) for "app container + DB container" setups
+- **Reverse proxy**: nginx/Caddy/Traefik in front, app on HTTP internally
