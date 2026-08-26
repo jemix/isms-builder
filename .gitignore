@@ -91,6 +91,15 @@ landing/
 # Ausnahme: data/iso-controls.json bleibt bewusst getrackt -- sie ist
 # Seed-Quelle (server/db/soaStore.js:247, loadUserISOControls()), nicht
 # Laufzeitdatum. Ein frischer Klon braucht sie.
+#
+# ACHTUNG fuer eine spaetere Verschiebung nach seed/: das Ausfallverhalten
+# ist STILL. loadUserISOControls() gibt bei fehlender Datei `[]` zurueck
+# (soaStore.js:256) -- kein Fehler, kein Log; der catch greift nur beim
+# Parse-Fehler. USER_ISO_CONTROLS wird beim Import ausgewertet
+# (soaStore.js:264). Wer die Datei ohne Fallback verschiebt, bekommt also
+# kein Startproblem, sondern ein LEERES SoA: ein ISMS ohne Controls, das
+# normal hochfaehrt. Ein solcher Umbau braucht einen lauten Fehlpfad
+# statt des stillen `[]`.
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Produktionskonfiguration (enthaelt Secrets)
