@@ -3015,14 +3015,19 @@ async function saveSoaRow(id, container) {
   const status      = row.querySelector(`.soa-status-sel[data-id="${id}"]`)?.value || 'not_started'
   const owner       = row.querySelector(`.soa-owner-input[data-id="${id}"]`)?.value || ''
   const justification = row.querySelector(`.soa-just-input[data-id="${id}"]`)?.value || ''
-  // Maßnahmen aus dem Detail-Panel lesen (falls geöffnet); sonst bestehenden Wert beibehalten
+  // Maßnahmen nur senden, wenn das Detail-Panel offen ist.
+  // Sonst Feld weglassen: soaStore.update() prüft auf !== undefined und lässt
+  // den gespeicherten Wert unangetastet. Verhindert Lost-Update, wenn ein
+  // zweiter Tab/Benutzer measures geschrieben hat, während soaData veraltet ist.
   const measuresEl = document.getElementById(`soa-measures-${id}`)
-  const measures = measuresEl ? measuresEl.value.trim() : ((soaData.find(c => c.id === id) || {}).measures || '')
+
+  const payload = { applicable, status, owner, justification }
+  if (measuresEl) payload.measures = measuresEl.value.trim()
 
   const res = await fetch(`/soa/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: apiHeaders('editor'),
-    body: JSON.stringify({ applicable, status, owner, justification, measures })
+    body: JSON.stringify(payload)
   })
   if (res.ok) {
     const updated = await res.json()
