@@ -467,6 +467,9 @@ hr { border: none; border-top: 1px solid var(--border); margin: 0; }
 .soa-detail-grid    { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
 .soa-detail-section { min-width: 0; }
 .soa-detail-heading { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--accent-text); margin: 0 0 10px; font-weight: 700; }
+.soa-detail-textarea { width: 100%; box-sizing: border-box; min-height: 64px; resize: vertical; }
+.soa-detail-text    { font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.soa-detail-actions { margin-top: 8px; display: flex; justify-content: flex-end; }
 
 /* Cross-Mapping */
 .soa-crossmap-group  { margin-bottom: 10px; padding: 10px; background: var(--surface); border-radius: var(--radius-md); border-left: 3px solid var(--accent-subtle); }

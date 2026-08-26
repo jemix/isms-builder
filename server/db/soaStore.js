@@ -284,6 +284,7 @@ function buildSeed() {
       framework: c.framework,
       theme: c.theme,
       title: c.title,
+      description:      c.description || '',
       applicable: true,
       status: 'not_started',
       owner: '',
@@ -310,6 +311,13 @@ function load() {
     let changed = false
     for (const [id, ctrl] of Object.entries(seed)) {
       if (!existing[id]) { existing[id] = ctrl; changed = true }
+    }
+    // Backfill descriptions from seed for controls that have none yet
+    for (const [id, ctrl] of Object.entries(existing)) {
+      if (!ctrl.description && seed[id]?.description) {
+        existing[id].description = seed[id].description
+        changed = true
+      }
     }
     if (changed) fs.writeFileSync(FILE, JSON.stringify(existing, null, 2))
     return existing
@@ -339,7 +347,7 @@ const _jsonExports = {
 
   update: (id, fields, { changedBy } = {}) => {
     if (!store[id]) return null
-    const allowed = ['applicable', 'status', 'owner', 'justification', 'linkedTemplates', 'applicableEntities']
+    const allowed = ['applicable', 'status', 'owner', 'justification', 'measures', 'linkedTemplates', 'applicableEntities']
     for (const key of allowed) {
       if (fields[key] !== undefined) store[id][key] = fields[key]
     }
@@ -410,6 +418,7 @@ const _jsonExports = {
       status:           'not_started',
       owner:            (body.owner || '').trim(),
       justification:    (body.justification || '').trim(),
+      measures:         (body.measures || '').trim(),
       linkedTemplates:  [],
       createdAt:        now,
       updatedAt:        now,
@@ -422,7 +431,7 @@ const _jsonExports = {
 
   updateCustomControl: (id, body, { changedBy } = {}) => {
     if (!store[id] || !store[id].isCustom) return null
-    const allowed = ['title', 'theme', 'description', 'owner', 'applicable', 'status', 'justification', 'linkedTemplates', 'applicableEntities']
+    const allowed = ['title', 'theme', 'description', 'owner', 'applicable', 'status', 'justification', 'measures', 'linkedTemplates', 'applicableEntities']
     for (const key of allowed) {
       if (body[key] !== undefined) store[id][key] = body[key]
     }
