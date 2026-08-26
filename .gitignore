@@ -78,3 +78,54 @@ demo-management/
 # Privates Backlog (nicht publizieren)
 docs/private/
 landing/
+# ─────────────────────────────────────────────────────────────────────────────
+# Produktionskonfiguration und Laufzeitdaten (jemix)
+#
+# Bei STORAGE_BACKEND=json SIND die Dateien unter data/ die Datenbank.
+# Sie duerfen nicht im Repo liegen: ein Checkout wuerde produktive
+# SoA-Daten, Risikoregister und Benutzerkonten ueberschreiben.
+#
+# .env.docker traegt auf Produktion das echte JWT_SECRET. Die committete
+# Fassung enthielt den oeffentlich bekannten Demo-Wert des Upstream-Repos.
+#
+# Ausnahme: data/iso-controls.json bleibt bewusst getrackt -- sie ist
+# Seed-Quelle (server/db/soaStore.js:247, loadUserISOControls()), nicht
+# Laufzeitdatum. Ein frischer Klon braucht sie.
+#
+# ACHTUNG fuer eine spaetere Verschiebung nach seed/: das Ausfallverhalten
+# ist STILL. loadUserISOControls() gibt bei fehlender Datei `[]` zurueck
+# (soaStore.js:256) -- kein Fehler, kein Log; der catch greift nur beim
+# Parse-Fehler. USER_ISO_CONTROLS wird beim Import ausgewertet
+# (soaStore.js:264). Wer die Datei ohne Fallback verschiebt, bekommt also
+# kein Startproblem, sondern ein LEERES SoA: ein ISMS ohne Controls, das
+# normal hochfaehrt. Ein solcher Umbau braucht einen lauten Fehlpfad
+# statt des stillen `[]`.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Produktionskonfiguration (enthaelt Secrets)
+.env.docker
+.env.*.local
+
+# Operative Laufzeitdaten = Datenbank bei STORAGE_BACKEND=json
+data/*.json
+!data/iso-controls.json
+data/gdpr/
+data/demo-bundles/
+data/legal/
+data/template-files/
+data/guidance/files/
+data/bcm-files/
+data/governance-files/
+data/audit-log.json
+data/embeddings.json
+data/rbac_users.json
+data/rbac_users.json.bak*
+data/soa.full.json
+data.bak.*
+data/.demo_reset_done
+data/.demo_lang_set
+
+# SQLite (wird beim ersten Start aus JSON-Seed erzeugt)
+data/isms.db
+data/isms.db-shm
+data/isms.db-wal
