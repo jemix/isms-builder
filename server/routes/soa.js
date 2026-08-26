@@ -167,3 +167,5 @@ router.delete('/soa/custom/:id', requireAuth, authorize('contentowner'), async (
 })
 
 module.exports = router
+
+// CI-Trigger-Probe (Veria, 26.08.2026): measures fehlt im sqlite-Pfad (stores/soaStore.js, knexDatabase.js).
