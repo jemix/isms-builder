@@ -2782,6 +2782,10 @@ function renderSoaDetail(el, id, crossGroups, allTemplates, control, canEdit, co
         <h4 class="soa-detail-heading"><i class="ph ph-file-text"></i> ${t('soa_description')}</h4>
         ${descHtml}
       </section>
+      <section class="soa-detail-section soa-detail-full">
+        <h4 class="soa-detail-heading"><i class="ph ph-check-square-offset"></i> ${t('soa_measures')}</h4>
+        ${measuresHtml}
+      </section>
       <section class="soa-detail-section">
         <h4 class="soa-detail-heading">${t('soa_crossMapping')}</h4>
         ${crossHtml}
