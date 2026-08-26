@@ -2707,6 +2707,25 @@ async function toggleSoaDetail(id, container) {
 
 function renderSoaDetail(el, id, crossGroups, allTemplates, control, canEdit, container) {
   const linked = control.linkedTemplates || []
+  const isCustom = !!(control.isCustom || control.framework === 'CUSTOM')
+
+  // ── Anforderungsbeschreibung (description) ──
+  // Read-only für Standard-Controls, editierbar für Custom-Controls
+  const descVal = control.description || ''
+  const descHtml = (canEdit && isCustom)
+    ? `<textarea id="soa-desc-${id}" class="form-textarea soa-detail-textarea" rows="3" placeholder="${t('inc_description')}…">${escHtml(descVal)}</textarea>`
+    : (descVal
+        ? `<div class="soa-detail-text">${escHtml(descVal)}</div>`
+        : `<span class="soa-detail-none">${t('soa_noDescription')}</span>`)
+
+  // ── Umgesetzte Maßnahmen (measures) ──
+  const measuresVal = control.measures || ''
+  const measuresHtml = canEdit
+    ? `<textarea id="soa-measures-${id}" class="form-textarea soa-detail-textarea" rows="3" placeholder="${t('soa_measuresPlaceholder')}">${escHtml(measuresVal)}</textarea>
+       <div class="soa-detail-actions"><button class="btn btn-primary btn-sm soa-detail-save" data-id="${id}"><i class="ph ph-floppy-disk"></i> ${t('save')}</button></div>`
+    : (measuresVal
+        ? `<div class="soa-detail-text">${escHtml(measuresVal)}</div>`
+        : `<span class="soa-detail-none">—</span>`)
 
   // ── Cross-Mapping ──
   let crossHtml = ''
@@ -2759,6 +2778,14 @@ function renderSoaDetail(el, id, crossGroups, allTemplates, control, canEdit, co
 
   el.innerHTML = `
     <div class="soa-detail-grid">
+      <section class="soa-detail-section soa-detail-full">
+        <h4 class="soa-detail-heading"><i class="ph ph-file-text"></i> ${t('soa_description')}</h4>
+        ${descHtml}
+      </section>
+      <section class="soa-detail-section soa-detail-full">
+        <h4 class="soa-detail-heading"><i class="ph ph-check-square-offset"></i> ${t('soa_measures')}</h4>
+        ${measuresHtml}
+      </section>
       <section class="soa-detail-section">
         <h4 class="soa-detail-heading">${t('soa_crossMapping')}</h4>
         ${crossHtml}
@@ -2774,6 +2801,12 @@ function renderSoaDetail(el, id, crossGroups, allTemplates, control, canEdit, co
       </section>
     </div>
   `
+
+  // Save-Button für Maßnahmen / Beschreibung
+  const detailSaveBtn = el.querySelector(`.soa-detail-save[data-id="${id}"]`)
+  if (detailSaveBtn) {
+    detailSaveBtn.onclick = () => saveSoaDetail(id, container, detailSaveBtn)
+  }
 
   // Entity-Picker öffnen für SoA-Control
   const entEditBtn = el.querySelector('.soa-ent-edit')
@@ -2922,6 +2955,10 @@ function openCustomControlModal(id) {
             <textarea id="ccDesc" class="form-textarea" rows="2">${escHtml(existing?.description||'')}</textarea>
           </div>
           <div>
+            <label class="form-label">${t('soa_measures')}</label>
+            <textarea id="ccMeasures" class="form-textarea" rows="2" placeholder="${t('soa_measuresPlaceholder')}">${escHtml(existing?.measures||'')}</textarea>
+          </div>
+          <div>
             <label class="form-label">${t('soa_justification')}</label>
             <input id="ccJust" class="form-input" value="${escHtml(existing?.justification||'')}" placeholder="${t('soa_justificationPlaceholder')}">
           </div>
@@ -2945,6 +2982,7 @@ async function submitCustomControlModal(id) {
     theme:         document.getElementById('ccTheme')?.value.trim() || 'Custom',
     owner:         document.getElementById('ccOwner')?.value.trim() || '',
     description:   document.getElementById('ccDesc')?.value.trim()  || '',
+    measures:      document.getElementById('ccMeasures')?.value.trim() || '',
     justification: document.getElementById('ccJust')?.value.trim()  || '',
   }
   const url    = id ? `/soa/custom/${id}` : '/soa/custom'
@@ -2977,11 +3015,19 @@ async function saveSoaRow(id, container) {
   const status      = row.querySelector(`.soa-status-sel[data-id="${id}"]`)?.value || 'not_started'
   const owner       = row.querySelector(`.soa-owner-input[data-id="${id}"]`)?.value || ''
   const justification = row.querySelector(`.soa-just-input[data-id="${id}"]`)?.value || ''
+  // Maßnahmen nur senden, wenn das Detail-Panel offen ist.
+  // Sonst Feld weglassen: soaStore.update() prüft auf !== undefined und lässt
+  // den gespeicherten Wert unangetastet. Verhindert Lost-Update, wenn ein
+  // zweiter Tab/Benutzer measures geschrieben hat, während soaData veraltet ist.
+  const measuresEl = document.getElementById(`soa-measures-${id}`)
+
+  const payload = { applicable, status, owner, justification }
+  if (measuresEl) payload.measures = measuresEl.value.trim()
 
   const res = await fetch(`/soa/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: apiHeaders('editor'),
-    body: JSON.stringify({ applicable, status, owner, justification })
+    body: JSON.stringify(payload)
   })
   if (res.ok) {
     const updated = await res.json()
@@ -2993,6 +3039,46 @@ async function saveSoaRow(id, container) {
     if (btn) { btn.textContent = '✓ Saved'; setTimeout(() => { btn.textContent = 'Save' }, 1500) }
   } else {
     alert('Error saving')
+  }
+}
+
+// Speichert Maßnahmen (alle Controls) und Beschreibung (nur Custom-Controls) aus dem Detail-Panel
+async function saveSoaDetail(id, container, btn) {
+  const ctrl = soaData.find(c => c.id === id) || {}
+  const isCustom = !!(ctrl.isCustom || ctrl.framework === 'CUSTOM')
+  const measuresEl = document.getElementById(`soa-measures-${id}`)
+  const descEl     = document.getElementById(`soa-desc-${id}`)
+  const measures = measuresEl ? measuresEl.value.trim() : (ctrl.measures || '')
+
+  // Maßnahmen über die Standard-Control-Route speichern (für alle Controls erlaubt)
+  let res = await fetch(`/soa/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: apiHeaders('editor'),
+    body: JSON.stringify({ measures })
+  })
+  if (!res.ok) { alert('Error saving'); return }
+  let updated = await res.json()
+  let idx = soaData.findIndex(c => c.id === id)
+  if (idx >= 0) soaData[idx] = updated
+
+  // Beschreibung nur bei Custom-Controls editierbar → Custom-Route
+  if (isCustom && descEl) {
+    res = await fetch(`/soa/custom/${id}`, {
+      method: 'PUT',
+      headers: { ...apiHeaders('contentowner'), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description: descEl.value.trim() })
+    })
+    if (res.ok) {
+      updated = await res.json()
+      idx = soaData.findIndex(c => c.id === id)
+      if (idx >= 0) soaData[idx] = updated
+    }
+  }
+
+  if (btn) {
+    const orig = btn.innerHTML
+    btn.innerHTML = '✓ ' + t('save')
+    setTimeout(() => { btn.innerHTML = orig }, 1500)
   }
 }
 

@@ -58,7 +58,7 @@ router.put('/admin/soa-frameworks', requireAuth, authorize('admin'), async (req,
 // Einzelnen Control aktualisieren
 router.put('/soa/:id', requireAuth, authorize('editor'), async (req, res) => {
   const { id } = req.params
-  const { applicable, status, owner, justification, linkedTemplates, applicableEntities } = req.body
+  const { applicable, status, owner, justification, measures, linkedTemplates, applicableEntities } = req.body
 
   if (Array.isArray(linkedTemplates)) {
     const existing = await soaStore.getById(id)
@@ -77,7 +77,7 @@ router.put('/soa/:id', requireAuth, authorize('editor'), async (req, res) => {
     }
   }
 
-  const updated = await soaStore.update(id, { applicable, status, owner, justification, linkedTemplates, applicableEntities }, { changedBy: req.user })
+  const updated = await soaStore.update(id, { applicable, status, owner, justification, measures, linkedTemplates, applicableEntities }, { changedBy: req.user })
   if (!updated) return res.status(404).json({ error: 'Control not found' })
   res.json(updated)
 })
@@ -167,3 +167,5 @@ router.delete('/soa/custom/:id', requireAuth, authorize('contentowner'), async (
 })
 
 module.exports = router
+
+// CI-Trigger-Probe (Veria, 26.08.2026): measures fehlt im sqlite-Pfad (stores/soaStore.js, knexDatabase.js).
