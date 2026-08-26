@@ -26,9 +26,46 @@ cp .env.example .env     # adjust JWT_SECRET
 npm start
 ```
 
+## Before You Push
+
+CI fails hard on three things. Run all of them in one go:
+
+```bash
+npm run preflight
+```
+
+This is deliberately identical to what CI gates on — nothing more, nothing less:
+
+| Step | Command |
+|---|---|
+| Test suite | `npm test` |
+| Pinned dependency check | pdf-parse must be exactly 1.1.1 (see `PINNED-DEPS.md`) |
+| Security audit | `npm audit --audit-level=high` |
+
+The remaining CI steps (moderate audit, `npm outdated`) are informational and cannot fail the build.
+
+`npm run security:check` is a *different*, broader check — it also flags the Node.js version,
+outdated packages and `.env` issues, and treats warnings as failures. Useful periodically, but it
+is stricter than CI and not the right pre-push gate.
+
+### Optional: run it automatically
+
+A `pre-push` hook is shipped in `.githooks/`. Activate it once per working copy:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+From then on every `git push` runs the preflight first and aborts if anything is red. Bypass a
+single push with `git push --no-verify`; deactivate with `git config --unset core.hooksPath`.
+
+This matters because **required status checks cannot protect a direct push**: the commit does not
+exist on the remote yet, so no check can have run against it. Status checks gate pull request
+merges. The hook moves that gate onto your machine.
+
 ## Development Rules
 
-- **All 265+ tests must pass** before opening a PR — run `npm test -- --runInBand`
+- **All tests must pass** before opening a PR — run `npm run preflight`
 - **No new feature without a test** — add a test file under `tests/` for every new module
 - **One route file per module** — new modules go into `server/routes/yourmodule.js`
 - **One store file per module** — data access goes into `server/db/yourmoduleStore.js`
@@ -78,7 +115,10 @@ docs/               – Architecture, API spec, data model
 Use the GitHub Issue Templates:
 - **Bug Report** — unexpected behaviour with steps to reproduce
 - **Feature Request** — new module or enhancement with ISMS/ISO 27001 justification
-- **Security Vulnerability** — use the Security template (not a public issue)
+
+**Security vulnerabilities do not belong in an issue.** Use
+[private vulnerability reporting](https://github.com/coolstartnow/isms-builder/security/advisories/new)
+instead — see [SECURITY.md](SECURITY.md) for scope, safe harbour and what to expect.
 
 ## Code Style
 

@@ -43,6 +43,7 @@ const SECTION_META = [
   { id:'suppliers',  labelKey:'nav_suppliers',  label:'Supply Chain',       icon:'ph-truck',               minRole:'contentowner', functions:['ciso','revision'] },
   { id:'bcm',        labelKey:'nav_bcm',        label:'Business Continuity',icon:'ph-heartbeat',           minRole:'contentowner', functions:['ciso','revision'] },
   { id:'governance', labelKey:'nav_governance', label:'Governance',         icon:'ph-chalkboard-teacher',  minRole:'contentowner', functions:['ciso','dso','revision','qmb'] },
+  { id:'nis2',       labelKey:'nav_nis2',       label:'NIS2',               icon:'ph-shield-star',         minRole:'contentowner', functions:['ciso','revision'] },
   { id:'policy-acks', labelKey:'nav_policyAcks', label:'Policy Acknowledgements', icon:'ph-check-circle', minRole:'contentowner', functions:['ciso','revision','qmb'] },
   { id:'reports',    labelKey:'nav_reports',    label:'Reports',            icon:'ph-chart-line',          minRole:'contentowner', functions:['ciso','dso','revision','qmb'] },
   { id:'settings',   labelKey:'nav_settings',   label:'Settings',           icon:'ph-gear',                minRole:'contentowner', functions:['ciso','dso','revision','qmb'] },
@@ -164,8 +165,64 @@ async function applyStatusTransition(template, newStatus) {
   updateStatusBadge(data.status)
   dom('ownerInfo').textContent = data.owner ? `Owner: ${data.owner}` : ''
   renderLifecycleActions(data)
+  renderWebdavPublishBar(data)
   // Liste aktualisieren
   selectType(currentType, true)
+}
+
+// ── WebDAV-Publish-Status im Template-Editor (#66) ────────────────────────────
+// Wird nur fuer freigegebene Templates gezeigt: nur dort ist ein Publish
+// ueberhaupt relevant. Der Re-Sync-Button ruft den Server-Endpoint auf, der
+// wiederum nie wirft — bei fehlender/deaktivierter Konfiguration kommt eine
+// verstaendliche Fehlermeldung zurueck statt eines kaputten UI-Zustands.
+function renderWebdavPublishBar(tmpl) {
+  const bar = dom('webdavPublishBar')
+  if (!bar) return
+  if (!tmpl || tmpl.status !== 'approved' || !templateCanEdit()) { bar.style.display = 'none'; return }
+
+  const pub = tmpl.webdavPublish || null
+  let statusHtml
+  if (!pub) {
+    statusHtml = `<span class="tmpl-review-hint">${t('tmpl_webdavNeverPublished')}</span>`
+  } else if (pub.ok) {
+    const when = pub.publishedAt ? new Date(pub.publishedAt).toLocaleString('de-DE') : ''
+    const linkHtml = pub.shareLink
+      ? ` <a href="${escHtml(pub.shareLink)}" target="_blank" rel="noopener noreferrer">${t('tmpl_webdavOpenLink')}</a>`
+      : ''
+    statusHtml = `<span class="tmpl-review-hint" style="color:var(--success,#4ade80)"><i class="ph ph-check-circle"></i> ${t('tmpl_webdavPublished')} ${when}</span>${linkHtml}`
+  } else {
+    statusHtml = `<span class="tmpl-review-hint" style="color:var(--danger-text,#f87171)"><i class="ph ph-warning-circle"></i> ${t('tmpl_webdavError')}: ${escHtml(pub.error || '')}</span>`
+  }
+
+  bar.style.display = 'flex'
+  bar.innerHTML = `
+    <i class="ph ph-cloud-arrow-up"></i>
+    <span class="tmpl-review-label">${t('tmpl_webdavPublish')}:</span>
+    ${statusHtml}
+    <span class="toolbar-spacer"></span>
+    <button class="btn btn-secondary btn-sm" id="btnWebdavResync" onclick="resyncWebdavPublish()">
+      <i class="ph ph-arrows-clockwise"></i> ${t('tmpl_webdavResync')}
+    </button>
+  `
+}
+
+async function resyncWebdavPublish() {
+  if (!currentTemplate) return
+  const btn = dom('btnWebdavResync')
+  if (btn) { btn.disabled = true; btn.innerHTML = `<i class="ph ph-spinner"></i> ${t('tmpl_webdavResyncing')}` }
+  try {
+    const res = await fetch(`/template/${currentTemplate.type}/${currentTemplate.id}/publish-webdav`, {
+      method: 'POST',
+      headers: apiHeaders(),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (data.template) currentTemplate = data.template
+    else if (currentTemplate) currentTemplate.webdavPublish = { ok: data.ok, error: data.error, publishedAt: data.publishedAt }
+    renderWebdavPublishBar(currentTemplate)
+  } catch (e) {
+    if (currentTemplate) currentTemplate.webdavPublish = { ok: false, error: e.message }
+    renderWebdavPublishBar(currentTemplate)
+  }
 }
 
 function dom(id) { return document.getElementById(id) }
@@ -287,37 +344,37 @@ function renderLinksBlock(formId, existingControls = [], existingPolicies = [], 
 
   const policiesPicker = showPolicies ? `
     <div class="link-picker-group" style="margin-top:10px">
-      <label class="form-label" style="margin-bottom:4px">Policies / Templates</label>
+      <label class="form-label" style="margin-bottom:4px">${t('link_policiesTemplates')}</label>
       <div style="display:flex;gap:6px;align-items:flex-start;flex-wrap:wrap">
         <div>
-          <input id="${formId}_polSearch" class="form-input" style="width:160px;padding:4px 8px;font-size:.8rem" placeholder="Suche…"
+          <input id="${formId}_polSearch" class="form-input" style="width:160px;padding:4px 8px;font-size:.8rem" placeholder="${t('link_search')}"
             oninput="filterLinkSelect('${formId}_polSelect', this.value)">
           <select id="${formId}_polSelect" class="select" multiple size="5" style="margin-top:4px;width:340px;font-size:.8rem"
             ondblclick="addLinkChip('${formId}_pol', this)"></select>
         </div>
         <div>
           <div id="${formId}_pol_chips" class="link-chip-area">${polChips}</div>
-          <small style="color:var(--text-subtle);font-size:.72rem">Double-click to add</small>
+          <small style="color:var(--text-subtle);font-size:.72rem">${t('link_dblClickAdd')}</small>
         </div>
       </div>
     </div>` : ''
 
   return `
   <details class="link-picker-details">
-    <summary><i class="ph ph-link"></i> Links</summary>
+    <summary><i class="ph ph-link"></i> ${t('link_title')}</summary>
     <div style="padding:10px 0">
       <div class="link-picker-group">
-        <label class="form-label" style="margin-bottom:4px">SoA-Controls</label>
+        <label class="form-label" style="margin-bottom:4px">${t('link_soaControls')}</label>
         <div style="display:flex;gap:6px;align-items:flex-start;flex-wrap:wrap">
           <div>
-            <input id="${formId}_ctrlSearch" class="form-input" style="width:160px;padding:4px 8px;font-size:.8rem" placeholder="Suche Control-ID…"
+            <input id="${formId}_ctrlSearch" class="form-input" style="width:160px;padding:4px 8px;font-size:.8rem" placeholder="${t('link_searchControlId')}"
               oninput="filterLinkSelect('${formId}_ctrlSelect', this.value)">
             <select id="${formId}_ctrlSelect" class="select" multiple size="5" style="margin-top:4px;width:340px;font-size:.8rem"
               ondblclick="addLinkChip('${formId}_ctrl', this)"></select>
           </div>
           <div>
             <div id="${formId}_ctrl_chips" class="link-chip-area">${ctrlChips}</div>
-            <small style="color:var(--text-subtle);font-size:.72rem">Double-click to add</small>
+            <small style="color:var(--text-subtle);font-size:.72rem">${t('link_dblClickAdd')}</small>
           </div>
         </div>
       </div>
@@ -419,6 +476,12 @@ function renderFunctionBadges(functions) {
 async function init() {
   if (!(await ensureLoginState())) return
 
+  // ── Versionsanzeige im Sidebar-Footer ──
+  fetch('/api/version').then(r => r.ok ? r.json() : null).then(d => {
+    const el = dom('sidebarVersion')
+    if (el && d?.version) el.textContent = `V ${d.version} · `
+  }).catch(() => {})
+
   // ── Modul-Konfiguration + Nav-Reihenfolge laden ──
   try {
     const [modRes, fwRes, orgRes] = await Promise.all([
@@ -457,6 +520,12 @@ async function init() {
         const rebuilt = {}
         lists.incidentTypes.forEach(t => { rebuilt[t.id] = t.label })
         INC_TYPE_LABELS = rebuilt
+      }
+      // Asset-Typen (#64): Das UI hält keine eigene Liste mehr, sondern
+      // übernimmt die des Servers — sonst kennt es selbst angelegte Typen nicht.
+      if (Array.isArray(lists.assetTypes) && lists.assetTypes.length) {
+        ASSET_TYPES = lists.assetTypes
+        ASSET_TYPES_MAP = Object.fromEntries(ASSET_TYPES.map(t => [t.id, t.label]))
       }
     }
   } catch {}
@@ -559,7 +628,10 @@ async function init() {
   if (modal) { modal.style.display = 'flex'; modal.style.visibility = 'hidden' }
 }
 
+let _activeTemplateType = null
+
 function selectType(type, init=false) {
+  _activeTemplateType = type
   currentType = type
   document.querySelectorAll('#typeList .sidebar-tree-parent').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.type === type)
@@ -931,16 +1003,31 @@ function loadSection(sectionId){
 }
 
 function removeAllDynamicPanels() {
-  ['dashboardContainer','soaContainer','guidanceContainer','riskContainer','calendarContainer','adminPanelContainer','settingsPanelContainer','reportsContainer','gdprContainer','trainingContainer','incidentContainer','legalContainer','goalsContainer','assetsContainer','governanceContainer','bcmContainer','suppliersContainer','policyAcksContainer'].forEach(id => {
+  ['dashboardContainer','soaContainer','guidanceContainer','riskContainer','calendarContainer','adminPanelContainer','settingsPanelContainer','reportsContainer','gdprContainer','trainingContainer','incidentContainer','legalContainer','goalsContainer','assetsContainer','governanceContainer','nis2Container','bcmContainer','suppliersContainer','policyAcksContainer'].forEach(id => {
     dom(id)?.remove()
   })
 }
 
 // ── Reports ─────────────────────────────────────────────────────────
 // ── Findings: Severity- und Status-Labels ─────────────────────────────────────
-const FINDING_SEVERITY_LABELS = { critical:t('findings_critical'), high:t('findings_high'), medium:t('findings_medium'), low:t('findings_low'), observation:t('findings_observation') }
-const FINDING_STATUS_LABELS   = { open:t('findings_statusOpen'), in_progress:t('findings_statusInProgress'), resolved:t('findings_statusResolved'), accepted:t('findings_statusAccepted') }
-const FINDING_ACT_STATUS_LABELS = { open:t('findings_statusOpen'), in_progress:t('findings_statusInProgress'), done:t('findings_statusDone') }
+const FINDING_SEVERITY_LABELS = {
+  get critical()    { return t('findings_critical') },
+  get high()        { return t('findings_high') },
+  get medium()       { return t('findings_medium') },
+  get low()          { return t('findings_low') },
+  get observation()  { return t('findings_observation') },
+}
+const FINDING_STATUS_LABELS = {
+  get open()        { return t('findings_statusOpen') },
+  get in_progress()  { return t('findings_statusInProgress') },
+  get resolved()     { return t('findings_statusResolved') },
+  get accepted()     { return t('findings_statusAccepted') },
+}
+const FINDING_ACT_STATUS_LABELS = {
+  get open()        { return t('findings_statusOpen') },
+  get in_progress()  { return t('findings_statusInProgress') },
+  get done()         { return t('findings_statusDone') },
+}
 const FINDING_SEVERITY_COLOR  = { critical:'#f87171', high:'#fb923c', medium:'#fbbf24', low:'#4ade80', observation:'#60a5fa' }
 const FINDING_STATUS_COLOR    = { open:'#f87171', in_progress:'#fbbf24', resolved:'#4ade80', accepted:'#60a5fa' }
 
@@ -1106,12 +1193,22 @@ async function runReport(type) {
 
   try {
     const res = await fetch(url, { headers: apiHeaders('reader') })
-    if (!res.ok) { resultEl.innerHTML = `<p class="report-error">Error: ${res.status}</p>`; return }
+    if (!res.ok) { resultEl.innerHTML = `<p class="report-error">${t('error')}: ${res.status}</p>`; return }
     _lastReportData = await res.json()
     renderReportResult(type, _lastReportData, resultEl)
   } catch (e) {
     resultEl.innerHTML = `<p class="report-error">${t('err_network')}: ${e.message}</p>`
   }
+}
+
+function _docStatusLabel(s) {
+  return { draft: t('status_draft'), review: t('status_review'), approved: t('status_approved'), archived: t('status_archived') }[s] || s
+}
+function _riskLevelLabel(s) {
+  return { critical: t('riskl_critical'), high: t('riskl_high'), medium: t('riskl_medium'), low: t('riskl_low') }[s] || s || '—'
+}
+function _riskStatusLabel(s) {
+  return (RISK_STATUSES.find(x => x.id === s) || {}).label || s || '—'
 }
 
 function renderReportResult(type, data, el) {
@@ -1137,7 +1234,7 @@ function renderReportResult(type, data, el) {
   } else if (type === 'framework') {
     el.innerHTML = `<h3 class="report-result-title">${t('reports_fw')}</h3>
       <table class="report-table">
-        <thead><tr><th>${t('reports_framework')}</th><th>Controls</th><th>${t('soa_applicable')}</th><th>n/a</th><th>${t('soa_implemented')}</th><th>${t('reports_rate')}</th></tr></thead>
+        <thead><tr><th>${t('reports_framework')}</th><th>${t('reports_colControls')}</th><th>${t('soa_applicable')}</th><th>${t('reports_colNA')}</th><th>${t('soa_implemented')}</th><th>${t('reports_rate')}</th></tr></thead>
         <tbody>${(Array.isArray(data) ? data : [data]).map(fw => `
           <tr>
             <td><span class="fw-dot" style="background:${fw.color}"></span>${fw.label}</td>
@@ -1150,7 +1247,7 @@ function renderReportResult(type, data, el) {
   } else if (type === 'gap') {
     el.innerHTML = `<h3 class="report-result-title">${t('reports_gap')} — ${data.totalGaps} ${t('reports_controlsWithoutPolicy')}</h3>
       <table class="report-table">
-        <thead><tr><th>Control ID</th><th>${t('reports_framework')}</th><th>${t('col_title')}</th><th>${t('col_status')}</th><th>${t('col_owner')}</th></tr></thead>
+        <thead><tr><th>${t('reports_colControlId')}</th><th>${t('reports_framework')}</th><th>${t('col_title')}</th><th>${t('col_status')}</th><th>${t('col_owner')}</th></tr></thead>
         <tbody>${(data.gaps || []).map(g => `
           <tr><td class="picker-id">${g.id}</td><td>${g.framework}</td><td>${g.title}</td>
               <td>${g.status || '—'}</td><td>${g.owner || '—'}</td></tr>`).join('')}
@@ -1159,23 +1256,23 @@ function renderReportResult(type, data, el) {
   } else if (type === 'templates') {
     el.innerHTML = `<h3 class="report-result-title">${t('dash_templates')} (${data.total})</h3>
       <div class="report-kpi-row">
-        ${Object.entries(data.byStatus||{}).map(([s,n])=>`<div class="report-kpi"><span class="report-kpi-val">${n}</span><span class="report-kpi-label status-${s}">${s}</span></div>`).join('')}
+        ${Object.entries(data.byStatus||{}).map(([s,n])=>`<div class="report-kpi"><span class="report-kpi-val">${n}</span><span class="report-kpi-label status-${s}">${_docStatusLabel(s)}</span></div>`).join('')}
       </div>
       <table class="report-table">
-        <thead><tr><th>${t('col_type')}</th><th>${t('col_title')}</th><th>${t('col_status')}</th><th>${t('col_version')}</th><th>Controls</th></tr></thead>
-        <tbody>${(data.templates||[]).map(t=>`
-          <tr><td>${t.type}</td><td>${t.title}</td>
-              <td><span class="status-badge status-${t.status}">${t.status}</span></td>
-              <td>v${t.version}</td><td>${t.linkedControls.length}</td></tr>`).join('')}
+        <thead><tr><th>${t('col_type')}</th><th>${t('col_title')}</th><th>${t('col_status')}</th><th>${t('col_version')}</th><th>${t('reports_colControls')}</th></tr></thead>
+        <tbody>${(data.templates||[]).map(tpl=>`
+          <tr><td>${tpl.type}</td><td>${tpl.title}</td>
+              <td><span class="status-badge status-${tpl.status}">${_docStatusLabel(tpl.status)}</span></td>
+              <td>v${tpl.version}</td><td>${tpl.linkedControls.length}</td></tr>`).join('')}
         </tbody>
       </table>`
   } else if (type === 'reviews') {
     const fmtDate = d => d ? new Date(d).toLocaleDateString('en-GB') : '—'
-    const reviewRow = (t, cls) =>
-      `<tr class="${cls}"><td>${fmtDate(t.nextReviewDate)}</td><td>${t.type}</td>
-       <td>${escHtml(t.title)}</td><td><span class="status-badge status-${t.status}">${t.status}</span></td>
-       <td>${escHtml(t.owner||'—')}</td>
-       <td>${t.daysUntil !== null ? (t.daysUntil < 0 ? `<span style="color:var(--color-danger)">${t.daysUntil} days</span>` : `${t.daysUntil} days`) : '—'}</td></tr>`
+    const reviewRow = (row, cls) =>
+      `<tr class="${cls}"><td>${fmtDate(row.nextReviewDate)}</td><td>${row.type}</td>
+       <td>${escHtml(row.title)}</td><td><span class="status-badge status-${row.status}">${_docStatusLabel(row.status)}</span></td>
+       <td>${escHtml(row.owner||'—')}</td>
+       <td>${row.daysUntil !== null ? (row.daysUntil < 0 ? `<span style="color:var(--color-danger)">${row.daysUntil} ${t('reports_days')}</span>` : `${row.daysUntil} ${t('reports_days')}`) : '—'}</td></tr>`
     el.innerHTML = `
       <h3 class="report-result-title">${t('reports_reviews')}</h3>
       <div class="report-kpi-row">
@@ -1205,7 +1302,8 @@ function renderReportResult(type, data, el) {
             <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(ctrl.title)}">${escHtml(ctrl.title)}</td>
             ${(data.entities||[]).map(e=>{
               const s = ctrl[e.id] || 'n/a'
-              return `<td style="text-align:center;color:${statusColor(s)}" title="${s}">${statusEmoji(s)}</td>`
+              const sLabel = s === 'n/a' ? t('soa_notApplicable') : (STATUS_LABELS[s] || s)
+              return `<td style="text-align:center;color:${statusColor(s)}" title="${sLabel}">${statusEmoji(s)}</td>`
             }).join('')}
           </tr>`).join('')}
         </tbody>
@@ -1214,11 +1312,11 @@ function renderReportResult(type, data, el) {
   } else if (type === 'audit') {
     el.innerHTML = `<h3 class="report-result-title">${t('reports_audit')} (${data.total} ${t('auditLog_total').toLowerCase()})</h3>
       <table class="report-table">
-        <thead><tr><th>${t('col_date')}</th><th>Template</th><th>${t('col_type')}</th><th>${t('col_status')}</th><th>${t('reports_changedBy')}</th></tr></thead>
+        <thead><tr><th>${t('col_date')}</th><th>${t('reports_colTemplate')}</th><th>${t('col_type')}</th><th>${t('col_status')}</th><th>${t('reports_changedBy')}</th></tr></thead>
         <tbody>${(data.entries||[]).map(e=>`
           <tr><td>${new Date(e.changedAt).toLocaleString('en-GB')}</td>
               <td>${e.templateTitle}</td><td>${e.type}</td>
-              <td><span class="status-badge status-${e.status}">${e.status}</span></td>
+              <td><span class="status-badge status-${e.status}">${_docStatusLabel(e.status)}</span></td>
               <td>${e.changedBy}</td></tr>`).join('')}
         </tbody>
       </table>`
@@ -1238,14 +1336,14 @@ function renderReportResult(type, data, el) {
         ${data.overdueActions > 0 ? `<div class="report-kpi"><span class="report-kpi-val red">${data.overdueActions}</span><span class="report-kpi-label">${t('findings_overdue')}</span></div>` : ''}
       </div>
       <table class="report-table">
-        <thead><tr><th>Ref</th><th>${t('col_title')}</th><th>${t('findings_severity')}</th><th>${t('col_status')}</th><th>${t('findings_auditor')}</th><th>${t('findings_auditedArea')}</th><th>${t('findings_observation')}</th><th>${t('findings_requirement')}</th><th>${t('findings_openActions')}</th></tr></thead>
+        <thead><tr><th>${t('reports_colRef')}</th><th>${t('col_title')}</th><th>${t('findings_severity')}</th><th>${t('col_status')}</th><th>${t('findings_auditor')}</th><th>${t('findings_auditedArea')}</th><th>${t('findings_observation')}</th><th>${t('findings_requirement')}</th><th>${t('findings_openActions')}</th></tr></thead>
         <tbody>${(data.findings||[]).map(f => {
           const openActs = (f.actions||[]).filter(a => a.status !== 'done').length
           return `<tr>
             <td class="picker-id">${f.ref}</td>
             <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(f.title)}">${escHtml(f.title)}</td>
-            <td><span style="color:${sevColor[f.severity]||'#888'};font-weight:600">${f.severity}</span></td>
-            <td><span style="color:${stColor[f.status]||'#888'}">${f.status.replace(/_/g,' ')}</span></td>
+            <td><span style="color:${sevColor[f.severity]||'#888'};font-weight:600">${FINDING_SEVERITY_LABELS[f.severity]||f.severity}</span></td>
+            <td><span style="color:${stColor[f.status]||'#888'}">${FINDING_STATUS_LABELS[f.status]||f.status}</span></td>
             <td>${escHtml(f.auditor||'—')}</td>
             <td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(f.auditedArea||'—')}</td>
             <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(f.observation||'')}">${escHtml(f.observation||'—')}</td>
@@ -1260,28 +1358,28 @@ function renderReportResult(type, data, el) {
     el.innerHTML = `
       <h3 class="report-result-title">${t('risk_register')} (${data.total} ${t('risk_approved').toLowerCase()})</h3>
       <div class="report-kpi-row" style="margin-bottom:16px">
-        <div class="report-kpi"><span class="report-kpi-val" style="color:#dc2626">${data.byLevel?.critical||0}</span><span class="report-kpi-label">Critical</span></div>
-        <div class="report-kpi"><span class="report-kpi-val" style="color:#ea580c">${data.byLevel?.high||0}</span><span class="report-kpi-label">High</span></div>
-        <div class="report-kpi"><span class="report-kpi-val" style="color:#ca8a04">${data.byLevel?.medium||0}</span><span class="report-kpi-label">Medium</span></div>
-        <div class="report-kpi"><span class="report-kpi-val" style="color:#16a34a">${data.byLevel?.low||0}</span><span class="report-kpi-label">Low</span></div>
+        <div class="report-kpi"><span class="report-kpi-val" style="color:#dc2626">${data.byLevel?.critical||0}</span><span class="report-kpi-label">${t('riskl_critical')}</span></div>
+        <div class="report-kpi"><span class="report-kpi-val" style="color:#ea580c">${data.byLevel?.high||0}</span><span class="report-kpi-label">${t('riskl_high')}</span></div>
+        <div class="report-kpi"><span class="report-kpi-val" style="color:#ca8a04">${data.byLevel?.medium||0}</span><span class="report-kpi-label">${t('riskl_medium')}</span></div>
+        <div class="report-kpi"><span class="report-kpi-val" style="color:#16a34a">${data.byLevel?.low||0}</span><span class="report-kpi-label">${t('riskl_low')}</span></div>
         <div class="report-kpi"><span class="report-kpi-val">${data.bySource?.scan||0}</span><span class="report-kpi-label">${t('reports_fromScan')}</span></div>
         <div class="report-kpi"><span class="report-kpi-val">${data.bySource?.manual||0}</span><span class="report-kpi-label">${t('reports_manual')}</span></div>
       </div>
       <table class="report-table">
-        <thead><tr><th>${t('col_title')}</th><th>${t('col_category')}</th><th>${t('findings_severity')}</th><th>${t('col_status')}</th><th>CVSS</th><th>CVEs</th><th>Score</th><th>${t('col_owner')}</th><th>${t('reports_source')}</th></tr></thead>
+        <thead><tr><th>${t('col_title')}</th><th>${t('col_category')}</th><th>${t('findings_severity')}</th><th>${t('col_status')}</th><th>CVSS</th><th>CVEs</th><th>${t('ui_score')}</th><th>${t('col_owner')}</th><th>${t('reports_source')}</th></tr></thead>
         <tbody>${(data.risks||[]).map(r => {
           const cvssVal  = r.cvssScore != null ? r.cvssScore.toFixed(1) : null
           const cvssData = cvssVal ? cvssInfo(r.cvssScore) : null
           return `<tr>
             <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(r.title)}">${escHtml(r.title)}</td>
             <td>${escHtml(r.category||'—')}</td>
-            <td><span style="color:${lvColor[r.level]||'#888'};font-weight:600">${r.level||'—'}</span></td>
-            <td><span class="status-badge status-${r.status}">${r.status||'—'}</span></td>
+            <td><span style="color:${lvColor[r.level]||'#888'};font-weight:600">${_riskLevelLabel(r.level)}</span></td>
+            <td><span class="status-badge status-${r.status}">${_riskStatusLabel(r.status)}</span></td>
             <td>${cvssVal ? `<span class="cvss-badge ${cvssData?.cls||''}" style="font-size:.75rem">${cvssVal}</span>` : '—'}</td>
             <td style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${(r.cveIds||[]).join(', ')||'—'}</td>
             <td style="text-align:center">${r.score != null ? r.score : '—'}</td>
             <td>${escHtml(r.owner||'—')}</td>
-            <td>${r.source === 'greenbone-scan' ? '<span class="badge-review-pending" style="background:#3b82f6;color:#fff;font-size:.7rem">Scan</span>' : t('reports_manual')}</td>
+            <td>${r.source === 'greenbone-scan' ? `<span class="badge-review-pending" style="background:#3b82f6;color:#fff;font-size:.7rem">${t('reports_scanBadge')}</span>` : t('reports_manual')}</td>
           </tr>`
         }).join('')}
         </tbody>
@@ -1344,7 +1442,7 @@ function exportReportPdf() {
     </style>
   </head><body>
     <h1>${title}</h1>
-    <div class="sub">Generated: ${new Date().toLocaleString('en-GB')} · ISMS Builder</div>
+    <div class="sub">${t('reports_generatedOn')}: ${new Date().toLocaleString('en-GB')} · ISMS Builder</div>
     ${resultEl.innerHTML}
     <script>window.onload = () => { window.print() }<\/script>
   </body></html>`)
@@ -2093,6 +2191,11 @@ function renderSectionContent(sectionId){
     listPanel.style.display = 'none'
     renderGovernance()
     return
+  } else if (sectionId === 'nis2') {
+    editorCard.style.display = 'none'
+    listPanel.style.display = 'none'
+    renderNis2()
+    return
   } else if (sectionId === 'bcm') {
     editorCard.style.display = 'none'
     listPanel.style.display = 'none'
@@ -2127,8 +2230,8 @@ let INC_TYPE_LABELS = {
   social_engineering: 'CEO Fraud / Identity Abuse',
   other:              'Other',
 }
-const INC_CLEANED_LABELS = { yes: 'Yes, resolved', no: 'No – pending follow-up', partial: 'Partial' }
-const INC_STATUS_LABELS  = { new: 'New', in_review: 'Under Review', assigned: 'Assigned', closed: 'Closed' }
+const INC_CLEANED_LABELS = { get yes() { return t('incl_clYes') }, get no() { return t('incl_clNo') }, get partial() { return t('incl_clPartial') } }
+const INC_STATUS_LABELS  = { get new() { return t('incl_stNew') }, get in_review() { return t('incl_stReview') }, get assigned() { return t('incl_stAssigned') }, get closed() { return t('incl_stClosed') } }
 const INC_STATUS_CLS     = { new: 'risk-badge risk-l-high', in_review: 'risk-badge risk-l-medium', assigned: 'risk-badge risk-l-low', closed: 'risk-badge' }
 
 let _incidentDetail = null
@@ -2348,11 +2451,13 @@ const THEME_COLORS = {
   Physical:       '#fb923c',
   Technological:  '#34d399'
 }
+// SoA-Status. Stand vorher fest auf Deutsch — in der englischen Oberfläche
+// erschien damit „Nicht begonnen".
 const STATUS_LABELS = {
-  not_started: 'Nicht begonnen',
-  partial:     'Teilweise',
-  implemented: 'Umgesetzt',
-  optimized:   'Optimiert'
+  get not_started() { return t('soal_notStarted') },
+  get partial()     { return t('soal_partial') },
+  get implemented() { return t('soal_implemented') },
+  get optimized()   { return t('soal_optimized') }
 }
 
 let soaData = []
@@ -2902,9 +3007,9 @@ async function renderDashboard() {
 
   container.innerHTML = '<div class="dashboard-loading">Loading Dashboard…</div>'
 
-  let data, soaSummary, riskSummary, gdprDash, trainSummary, legalSummary, calEvents, goalsSummary, assetSummary, govSummary, bcmSummary, supplierSummary, findingsSummary, reviewPending, ackSummary
+  let data, soaSummary, riskSummary, gdprDash, trainSummary, legalSummary, calEvents, goalsSummary, assetSummary, govSummary, bcmSummary, supplierSummary, findingsSummary, reviewPending, ackSummary, nis2Summary, nis2Deadlines
   try {
-    const [dashRes, soaRes, riskRes, gdprRes, trainRes, legalRes, calRes, goalsRes, assetRes, govRes, bcmRes, supplierRes, findRes, reviewRes, ackRes] = await Promise.all([
+    const [dashRes, soaRes, riskRes, gdprRes, trainRes, legalRes, calRes, goalsRes, assetRes, govRes, bcmRes, supplierRes, findRes, reviewRes, ackRes, nis2Res, nis2DlRes] = await Promise.all([
       fetch('/dashboard',                                                                       { headers: apiHeaders('reader') }),
       MODULE_CONFIG.soa        ? fetch('/soa/summary',          { headers: apiHeaders('reader') }) : Promise.resolve(null),
       MODULE_CONFIG.risk       ? fetch('/risks/summary',        { headers: apiHeaders('reader') }) : Promise.resolve(null),
@@ -2920,6 +3025,8 @@ async function renderDashboard() {
       fetch('/findings/summary',                                { headers: apiHeaders('reader') }),
       MODULE_CONFIG.risk       ? fetch('/risks/review-pending', { headers: apiHeaders('reader') }) : Promise.resolve(null),
       fetch('/distributions/summary',                           { headers: apiHeaders('reader') }),
+      fetch('/nis2/governance/summary',                         { headers: apiHeaders('reader') }),
+      fetch('/nis2/incidents/deadlines',                        { headers: apiHeaders('reader') }),
     ])
     if (!dashRes.ok) throw new Error('API error')
     data             = await dashRes.json()
@@ -2937,6 +3044,15 @@ async function renderDashboard() {
     findingsSummary  = findRes?.ok     ? await findRes.json()      : null
     reviewPending    = reviewRes?.ok   ? await reviewRes.json()    : []
     ackSummary       = ackRes?.ok      ? await ackRes.json()       : null
+    nis2Summary      = nis2Res?.ok     ? await nis2Res.json()      : null
+    // Fristenliste zu Kennzahlen verdichten (überschritten / läuft bald ab)
+    if (nis2DlRes?.ok) {
+      const rows = await nis2DlRes.json()
+      nis2Deadlines = {
+        overdue: rows.filter(r => r.overdue?.length).length,
+        dueSoon: rows.filter(r => r.dueSoon?.length).length,
+      }
+    }
   } catch (e) {
     if (container.isConnected)
       container.innerHTML = '<div class="dashboard-error">Dashboard konnte nicht geladen werden.</div>'
@@ -2977,6 +3093,14 @@ async function renderDashboard() {
       alerts.push({ color: '#f0b429', icon: 'ph-warning', text: `${assetSummary.endOfLifeSoon} asset(s) approaching end-of-life`, nav: 'assets' })
     if (MODULE_CONFIG.assets && assetSummary?.criticalUnclassified > 0)
       alerts.push({ color: '#fb923c', icon: 'ph-buildings', text: `${assetSummary.criticalUnclassified} critical/high assets without classification`, nav: 'assets' })
+    if (MODULE_CONFIG.assets && assetSummary?.protectionUnassessed > 0)
+      alerts.push({ color: '#fb923c', icon: 'ph-shield-star', text: `${assetSummary.protectionUnassessed} asset(s) without protection goal assessment`, nav: 'assets' })
+    if (nis2Deadlines?.overdue > 0)
+      alerts.push({ color: '#f87171', icon: 'ph-warning-octagon', text: `${nis2Deadlines.overdue} NIS2 Art. 23 reporting deadline(s) overdue`, nav: 'nis2' })
+    if (nis2Deadlines?.dueSoon > 0)
+      alerts.push({ color: '#f0b429', icon: 'ph-timer', text: `${nis2Deadlines.dueSoon} NIS2 Art. 23 reporting deadline(s) due soon`, nav: 'nis2' })
+    if (nis2Summary?.criticalOpen > 0)
+      alerts.push({ color: '#fb923c', icon: 'ph-shield-star', text: `${nis2Summary.criticalOpen} NIS2 Art. 21 CRITICAL item(s) open`, nav: 'nis2' })
     if (MODULE_CONFIG.governance && govSummary?.actions?.overdue > 0)
       alerts.push({ color: '#f87171', icon: 'ph-chalkboard-teacher', text: `${govSummary.actions.overdue} governance action(s) overdue`, nav: 'governance' })
     if (MODULE_CONFIG.governance && govSummary?.actions?.critical > 0)
@@ -3439,9 +3563,17 @@ async function renderAdminTemplatesTab() {
   const container = document.getElementById('adminTabPanelTemplates')
   if (!container) return
   container.innerHTML = `<p class="report-loading">${t('loading')}</p>`
-  const res = await fetch('/templates', { headers: apiHeaders('reader') })
-  if (!res.ok) { container.innerHTML = `<p class="report-error">${t('err_load')}</p>`; return }
-  const templates = await res.json()
+  let res, templates
+  try {
+    res = await fetch('/templates', { headers: apiHeaders('reader') })
+    if (!res.ok) { container.innerHTML = `<p class="report-error">${t('err_load')}</p>`; return }
+    templates = await res.json()
+  } catch (e) {
+    // Ohne diesen Zweig bliebe bei einem Fehler dauerhaft „lädt…" stehen
+    console.error('renderAdminTemplatesTab:', e)
+    container.innerHTML = `<p class="report-error">${t('err_load')}</p>`
+    return
+  }
   if (templates.length === 0) {
     container.innerHTML = `<p style="color:var(--text-subtle);padding:12px;">${t('admin_noTemplates')}</p>`
     return
@@ -3461,17 +3593,17 @@ async function renderAdminTemplatesTab() {
         </tr>
       </thead>
       <tbody>
-        ${templates.map(t => `
+        ${templates.map(tpl => `
           <tr>
-            <td>${escHtml(t.title || '—')}</td>
-            <td><span class="badge">${escHtml(t.type || '—')}</span></td>
-            <td><span class="badge status-badge ${STATUS_CLS[t.status] || ''}">${t.status || 'draft'}</span></td>
-            <td>${escHtml(t.language || '—')}</td>
-            <td>${t.version || 1}</td>
-            <td style="color:var(--text-subtle);font-size:12px;">${t.updatedAt ? new Date(t.updatedAt).toLocaleDateString('en-GB') : '—'}</td>
+            <td>${escHtml(tpl.title || '—')}</td>
+            <td><span class="badge">${escHtml(tpl.type || '—')}</span></td>
+            <td><span class="badge status-badge ${STATUS_CLS[tpl.status] || ''}">${tpl.status || 'draft'}</span></td>
+            <td>${escHtml(tpl.language || '—')}</td>
+            <td>${tpl.version || 1}</td>
+            <td style="color:var(--text-subtle);font-size:12px;">${tpl.updatedAt ? new Date(tpl.updatedAt).toLocaleDateString('en-GB') : '—'}</td>
             <td>
               <button class="btn btn-sm" style="color:var(--danger-text);" title="${t('delete')}"
-                onclick="adminDeleteTemplate('${escHtml(t.type)}','${escHtml(t.id)}','${escHtml(t.title || '')}')">
+                onclick="adminDeleteTemplate('${escHtml(tpl.type)}','${escHtml(tpl.id)}','${escHtml(tpl.title || '')}')">
                 <i class="ph ph-trash"></i>
               </button>
             </td>
@@ -3499,6 +3631,15 @@ const LIST_META = [
   { id: 'gdprDataCategories',get label() { return t('list_gdprDataCats') },  type: 'string' },
   { id: 'gdprSubjectTypes',  get label() { return t('list_gdprSubjects') },  type: 'object' },
   { id: 'incidentTypes',     get label() { return t('list_incidentTypes') }, type: 'object' },
+  // Asset-Typen (#64) tragen zusätzlich eine Kategorie. `extraSelect` rüstet
+  // dem generischen Objekt-Editor ein drittes Feld an, statt einen zweiten
+  // Editor danebenzustellen.
+  { id: 'assetTypes',        get label() { return t('admin_assetTypes') },   type: 'object',
+    extraSelect: { key: 'category',
+      get options() { return Object.fromEntries(Object.keys(ASSET_CAT_LABELS).map(c => [c, assetCatLabel(c)])) } },
+    // Schutzziel-Vorgaben je Typ (#64, Teil 2). Vier optionale Stufen 1–4;
+    // leer bedeutet: der Typ macht zu diesem Ziel keine Vorgabe.
+    protectionGoals: true },
 ]
 
 let _adminListsData   = null  // cached from server
@@ -3575,10 +3716,16 @@ function _renderListPanel() {
           <i class="ph ph-arrow-counter-clockwise"></i> ${t('reset')}
         </button>
       </div>
+      ${meta.protectionGoals ? `<p class="admin-lists-hint">${escHtml(t('at_protHint'))}</p>` : ''}
       <div class="admin-lists-add-row" style="gap:6px">
         <input class="input" id="adminListNewId"    placeholder="ID (e.g. my_cat)"  style="width:160px">
         <input class="input" id="adminListNewLabel" placeholder="${t('admin_labelPlaceholder')}"             style="flex:1"
                onkeydown="if(event.key==='Enter')_adminListAddObject()">
+        ${meta.extraSelect ? `
+        <select class="input" id="adminListNewExtra" style="width:170px">
+          ${Object.entries(meta.extraSelect.options).map(([v, l]) =>
+            `<option value="${escHtml(v)}">${escHtml(l)}</option>`).join('')}
+        </select>` : ''}
         <button class="btn btn-primary btn-sm" onclick="_adminListAddObject()">
           <i class="ph ph-plus"></i> ${t('add')}
         </button>
@@ -3592,11 +3739,50 @@ function _renderListPanel() {
             <input class="input admin-lists-item-input" value="${escHtml(item.label || '')}"
                    placeholder="${t('col_label')}" style="flex:1"
                    onchange="_adminListUpdateObjectField(${idx},'label',this.value)">
+            ${meta.extraSelect ? `
+            <select class="input" style="width:170px"
+                    onchange="_adminListUpdateObjectField(${idx},'${meta.extraSelect.key}',this.value)">
+              ${Object.entries(meta.extraSelect.options).map(([v, l]) =>
+                `<option value="${escHtml(v)}"${item[meta.extraSelect.key] === v ? ' selected' : ''}>${escHtml(l)}</option>`).join('')}
+            </select>` : ''}
+            ${meta.protectionGoals ? _protGoalSelects(idx, item) : ''}
             <button class="btn btn-sm" style="color:var(--danger-text)" onclick="_adminListRemoveItem(${idx})"
                     title="${t('remove')}"><i class="ph ph-trash"></i></button>
           </div>`).join('')}
       </div>`
   }
+}
+
+/** Vier Stufenfelder (C/I/A/Authentizität) für einen Asset-Typ. */
+function _protGoalSelects(idx, item) {
+  // Kürzel aus ASSET_PROT_GOALS statt aus dem Label: Auf Deutsch beginnen
+  // Vertraulichkeit und Verfügbarkeit beide mit „V".
+  const lvl = [1, 2, 3, 4]
+  return ASSET_PROT_GOALS.map(({ key: g, letter, i18n }) => {
+    const label = t(i18n)
+    const cur = item.protection?.[g] ?? ''
+    return `<label class="admin-prot-goal" title="${escHtml(label)}">
+      <span>${escHtml(letter)}</span>
+      <select class="input" onchange="_adminListUpdateProtection(${idx},'${g}',this.value)">
+        <option value="">–</option>
+        ${lvl.map(l => `<option value="${l}"${String(cur) === String(l) ? ' selected' : ''}>${l}</option>`).join('')}
+      </select>
+    </label>`
+  }).join('')
+}
+
+/** Setzt oder entfernt ein Schutzziel am Typ; leert sich das Objekt, fällt es weg. */
+function _adminListUpdateProtection(idx, goal, value) {
+  const items = _adminListsData[_adminActiveList]
+  if (!items || !items[idx]) return
+  const prot = { ...(items[idx].protection || {}) }
+  if (value === '') delete prot[goal]
+  else prot[goal] = parseInt(value, 10)
+  const next = { ...items[idx] }
+  if (Object.keys(prot).length) next.protection = prot
+  else delete next.protection
+  items[idx] = next
+  _adminListSave()
 }
 
 function _adminListAddString() {
@@ -3615,10 +3801,15 @@ function _adminListUpdateString(idx, val) {
 }
 
 function _adminListAddObject() {
+  const meta  = LIST_META.find(m => m.id === _adminActiveList)
   const id    = document.getElementById('adminListNewId')?.value?.trim().replace(/\s+/g, '_')
   const label = document.getElementById('adminListNewLabel')?.value?.trim()
   if (!id || !label) { alert(t('admin_idLabelRequired')); return }
-  _adminListsData[_adminActiveList] = [...(_adminListsData[_adminActiveList] || []), { id, label }]
+  const entry = { id, label }
+  if (meta?.extraSelect) {
+    entry[meta.extraSelect.key] = document.getElementById('adminListNewExtra')?.value || ''
+  }
+  _adminListsData[_adminActiveList] = [...(_adminListsData[_adminActiveList] || []), entry]
   _adminListSave()
   document.getElementById('adminListNewId').value    = ''
   document.getElementById('adminListNewLabel').value = ''
@@ -3644,7 +3835,41 @@ async function _adminListSave() {
     headers: { ...apiHeaders('admin'), 'Content-Type': 'application/json' },
     body: JSON.stringify(items),
   })
-  if (!res.ok) { const e = await res.json().catch(() => ({})); alert(e.error || t('err_saveFailed')) }
+  if (res.ok) {
+    // Gespeicherte Typen sofort in die laufende Sitzung übernehmen — sonst
+    // kennt das Asset-Formular einen neu angelegten Typ erst nach einem Reload.
+    if (listId === 'assetTypes') _applyAssetTypes(items)
+    return
+  }
+
+  const e = await res.json().catch(() => ({}))
+  if (res.status === 409 && Array.isArray(e.inUse)) {
+    // Typ noch in Verwendung: sagen, welcher und wie oft — sonst rät der Admin.
+    alert(`${t('admin_typeInUse')}\n\n` +
+      e.inUse.map(u => `• ${u.label || u.type}: ${u.count}`).join('\n'))
+  } else if (Array.isArray(e.details) && e.details.length) {
+    alert(`${e.error || t('err_saveFailed')}\n\n${e.details.join('\n')}`)
+  } else {
+    alert(e.error || t('err_saveFailed'))
+  }
+
+  // Abgelehnt heißt: nicht gespeichert. Ohne diesen Rücksprung zeigte der
+  // Editor weiter einen Stand, den der Server nie übernommen hat.
+  try {
+    const fresh = await fetch('/admin/lists', { headers: apiHeaders() })
+    if (fresh.ok) {
+      _adminListsData = await fresh.json()
+      if (listId === 'assetTypes') _applyAssetTypes(_adminListsData.assetTypes)
+      _renderListPanel()
+    }
+  } catch {}
+}
+
+/** Übernimmt eine gespeicherte Typenliste in die laufende Sitzung. */
+function _applyAssetTypes(items) {
+  if (!Array.isArray(items) || !items.length) return
+  ASSET_TYPES = items
+  ASSET_TYPES_MAP = Object.fromEntries(items.map(t => [t.id, t.label]))
 }
 
 async function _adminListReset(listId) {
@@ -3654,6 +3879,7 @@ async function _adminListReset(listId) {
   })
   if (!res.ok) { alert(t('admin_resetError')); return }
   _adminListsData[listId] = await res.json()
+  if (listId === 'assetTypes') _applyAssetTypes(_adminListsData[listId])
   _renderListPanel()
 }
 
@@ -3675,9 +3901,10 @@ async function renderAdminOrgTab() {
   const sec  = secRes.ok ? await secRes.json() : { require2FA: false }
   const units = ouRes.ok ? await ouRes.json() : []
   _ORG_UNITS = units
-  const _ouTypeLabel = { cio: 'CIO', group: 'Group / Central', local: 'Local', external: 'External' }
+  const _ouTypeLabel = { cio: t('org_typeCio'), group: t('org_typeGroup'), local: t('org_typeLocal'), external: t('org_typeExternal') }
   const en   = s.emailNotifications || {}
   const smtp = s.smtpSettings || {}
+  const webdav = s.webdavSettings || {}
   const nav  = Array.isArray(s.navOrder) && s.navOrder.length ? s.navOrder : _NAV_ORDER_DEFAULT.slice()
 
   container.innerHTML = `
@@ -3859,6 +4086,43 @@ async function renderAdminOrgTab() {
       </div>
 
       <div class="org-section" style="margin-top:20px;border-top:1px solid var(--border);padding-top:16px">
+        <h4 class="org-section-title"><i class="ph ph-cloud-arrow-up"></i> ${t('org_webdavConfig')}</h4>
+        <p style="font-size:.85rem;color:var(--text-muted);margin:0 0 12px">${t('org_webdavDesc')}</p>
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
+          <label class="module-toggle" style="flex-shrink:0">
+            <input type="checkbox" id="webdavEnabled" ${webdav.enabled ? 'checked' : ''}>
+            <span class="module-toggle-slider"></span>
+          </label>
+          <div>
+            <div style="font-weight:600;font-size:.9rem">${t('org_webdavEnable')}</div>
+            <div style="font-size:.8rem;color:var(--text-subtle)">${t('org_webdavEnableDesc')}</div>
+          </div>
+        </div>
+        <div class="org-grid">
+          <label class="org-label">${t('org_webdavBaseUrl')}</label>
+          <input class="input" id="webdavBaseUrl" value="${escHtml(webdav.baseUrl||'')}" placeholder="https://cloud.example.com/remote.php/dav/files/isms">
+          <label class="org-label">${t('org_webdavUsername')}</label>
+          <input class="input" id="webdavUsername" value="${escHtml(webdav.username||'')}" autocomplete="off">
+          <label class="org-label">${t('org_webdavAppPassword')}</label>
+          <input class="input" id="webdavAppPassword" type="password" value="${escHtml(webdav.appPassword||'')}" placeholder="••••••••" autocomplete="new-password">
+          <label class="org-label">${t('org_webdavFolder')}</label>
+          <input class="input" id="webdavFolder" value="${escHtml(webdav.folder||'ISMS-Richtlinien')}">
+        </div>
+        <div class="settings-notice" style="margin-top:12px">
+          <i class="ph ph-warning"></i> ${t('org_webdavAppPasswordNotice')}
+        </div>
+        <div style="display:flex;gap:10px;margin-top:14px;align-items:center">
+          <button class="btn btn-primary btn-sm" onclick="saveWebdavSettings()">
+            <i class="ph ph-floppy-disk"></i> ${t('org_webdavSave')}
+          </button>
+          <button class="btn btn-secondary btn-sm" onclick="testWebdavConnection()">
+            <i class="ph ph-plugs"></i> ${t('org_webdavTestConnection')}
+          </button>
+          <span id="webdavSaveMsg" style="font-size:13px;display:none"></span>
+        </div>
+      </div>
+
+      <div class="org-section" style="margin-top:20px;border-top:1px solid var(--border);padding-top:16px">
         <h4 class="org-section-title"><i class="ph ph-list-numbers"></i> ${t('org_menuOrder')}</h4>
         <p style="font-size:.82rem;color:var(--text-subtle);margin:0 0 12px">
           ${t('org_menuOrderDesc')}
@@ -4020,10 +4284,20 @@ async function saveSplashSettings() {
 
 // ── Nav-Reihenfolge Hilfsfunktion ─────────────────────────────────────────────
 
-const _NAV_ORDER_DEFAULT = ['dashboard','soa','guidance','goals','risk','legal','incident','gdpr','training','assets','governance','bcm','suppliers','reports','calendar','settings','admin']
+const _NAV_ORDER_DEFAULT = ['dashboard','soa','guidance','goals','risk','legal','incident','gdpr','training','assets','governance','nis2','bcm','suppliers','policy-acks','reports','calendar','settings','admin']
+
+// Eine gespeicherte Reihenfolge kennt neue Module noch nicht. Die Navigation selbst
+// hängt Unbekanntes ans Ende (s. buildNav) — die Sortierliste im Admin muss dasselbe
+// tun, sonst lässt sich ein neues Modul nie einsortieren.
+function _navOrderWithMissing(order) {
+  const list = (order && order.length) ? order.slice() : _NAV_ORDER_DEFAULT.slice()
+  const known = new Set(list)
+  SECTION_META.forEach(m => { if (!known.has(m.id)) list.push(m.id) })
+  return list.filter(sid => SECTION_META.some(m => m.id === sid))
+}
 
 function _renderNavOrderItems(order) {
-  const list = (order && order.length) ? order : _NAV_ORDER_DEFAULT.slice()
+  const list = _navOrderWithMissing(order)
   return list.map(sid => {
     const meta  = SECTION_META.find(m => m.id === sid)
     const label = meta ? (meta.labelKey ? t(meta.labelKey) : meta.label) : sid
@@ -4173,6 +4447,59 @@ async function sendTestMail() {
   } else {
     const e = await res.json().catch(() => ({}))
     msg.textContent = `${t('error')}: ${e.error || t('org_smtpConnectionFailed')}`
+    msg.style.color = 'var(--danger-text,#f87171)'
+  }
+  setTimeout(() => { msg.style.display = 'none' }, 5000)
+}
+
+// ── WebDAV-Publish (Nextcloud/ownCloud, #66) ──────────────────────────────────
+
+function _webdavSettingsFromForm() {
+  return {
+    enabled:     document.getElementById('webdavEnabled')?.checked || false,
+    baseUrl:     document.getElementById('webdavBaseUrl')?.value.trim() || '',
+    username:    document.getElementById('webdavUsername')?.value.trim() || '',
+    appPassword: document.getElementById('webdavAppPassword')?.value || '',
+    folder:      document.getElementById('webdavFolder')?.value.trim() || 'ISMS-Richtlinien',
+  }
+}
+
+async function saveWebdavSettings() {
+  const patch = { webdavSettings: _webdavSettingsFromForm() }
+  const res = await fetch('/admin/org-settings', {
+    method: 'PUT',
+    headers: { ...apiHeaders('admin'), 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  const msg = document.getElementById('webdavSaveMsg')
+  msg.style.display = ''
+  if (res.ok) {
+    msg.textContent = t('org_webdavSaved')
+    msg.style.color = 'var(--success,#4ade80)'
+  } else {
+    msg.textContent = t('err_saveFailed')
+    msg.style.color = 'var(--danger-text,#f87171)'
+  }
+  setTimeout(() => { msg.style.display = 'none' }, 3000)
+}
+
+async function testWebdavConnection() {
+  const msg = document.getElementById('webdavSaveMsg')
+  msg.style.display = ''
+  msg.textContent = t('org_webdavTesting')
+  msg.style.color = 'var(--text-subtle)'
+
+  const res = await fetch('/admin/webdav/test', {
+    method: 'POST',
+    headers: { ...apiHeaders('admin'), 'Content-Type': 'application/json' },
+    body: JSON.stringify(_webdavSettingsFromForm()),
+  })
+  const result = await res.json().catch(() => ({}))
+  if (res.ok && result.ok) {
+    msg.textContent = t('org_webdavTestSuccess')
+    msg.style.color = 'var(--success,#4ade80)'
+  } else {
+    msg.textContent = `${t('org_webdavTestFailed')}${result.error ? ': ' + result.error : ''}`
     msg.style.color = 'var(--danger-text,#f87171)'
   }
   setTimeout(() => { msg.style.display = 'none' }, 5000)
@@ -4360,6 +4687,17 @@ async function renderAdminMaintenanceTab() {
         <p style="margin:10px 0 0;font-size:12px;color:var(--text-subtle);">
           ${t('maint_productionRestartAfter')}
         </p>
+      </div>
+
+      <div class="maintenance-section">
+        <h4 class="org-section-title"><i class="ph ph-arrow-circle-up"></i> ${t('maint_updateCheck')}</h4>
+        <p class="settings-desc">${t('maint_updateCheckDesc')}</p>
+        <div id="updateCheckResult" style="font-size:13px;padding:10px 14px;background:var(--bg-card);border-radius:6px;border:1px solid var(--border);margin-bottom:10px">
+          ${t('maint_updateCheckNever')}
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="runUpdateCheck()" id="btnUpdateCheck">
+          <i class="ph ph-magnifying-glass"></i> ${t('maint_updateCheckButton')}
+        </button>
       </div>
 
       <div class="maintenance-section">
@@ -4551,6 +4889,29 @@ function triggerExport() {
   a.remove()
 }
 
+async function runUpdateCheck(force = true) {
+  const btn = document.getElementById('btnUpdateCheck')
+  const box = document.getElementById('updateCheckResult')
+  if (!box) return
+  if (btn) { btn.disabled = true; btn.innerHTML = `<i class="ph ph-spinner"></i> ${t('maint_updateChecking')}` }
+  box.textContent = t('maint_updateChecking')
+
+  try {
+    const res = await fetch(`/admin/update-check?force=${force}`, { headers: apiHeaders('admin') })
+    const data = await res.json()
+    if (!res.ok || !data.ok) {
+      box.innerHTML = `<span style="color:var(--danger-text,#f87171)"><i class="ph ph-warning-circle"></i> ${t('maint_updateCheckFailed')}${data.error ? ': ' + escHtml(data.error) : ''}</span>`
+    } else if (data.updateAvailable) {
+      box.innerHTML = `<span style="color:var(--warning-text,#f0b429)"><i class="ph ph-arrow-circle-up"></i> ${t('maint_updateAvailable')} <strong>${escHtml(data.latestVersion)}</strong> (${t('maint_currentVersion')}: ${escHtml(data.currentVersion)}) — <a href="${escHtml(data.releaseUrl)}" target="_blank" rel="noopener noreferrer">${t('maint_updateViewRelease')}</a></span>`
+    } else {
+      box.innerHTML = `<span style="color:var(--success,#4ade80)"><i class="ph ph-check-circle"></i> ${t('maint_updateUpToDate')} (${escHtml(data.currentVersion)})</span>`
+    }
+  } catch (e) {
+    box.innerHTML = `<span style="color:var(--danger-text,#f87171)"><i class="ph ph-warning-circle"></i> ${t('maint_updateCheckFailed')}: ${escHtml(e.message)}</span>`
+  }
+  if (btn) { btn.disabled = false; btn.innerHTML = `<i class="ph ph-magnifying-glass"></i> ${t('maint_updateCheckButton')}` }
+}
+
 async function runCleanup() {
   const btn = document.getElementById('btnCleanup')
   const msg = document.getElementById('cleanupResult')
@@ -4616,17 +4977,17 @@ async function refreshAiStatus() {
     const st    = stRes.ok ? await stRes.json() : {}
 
     const enabledBadge = cfg.aiEnabled !== false
-      ? '<span style="background:rgba(74,222,128,.12);color:#4ade80;border:1px solid rgba(74,222,128,.3);border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;">✓ Enabled</span>'
-      : '<span style="background:rgba(255,255,255,.05);color:var(--text-subtle);border:1px solid var(--border);border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;">Disabled</span>'
+      ? `<span style="background:rgba(74,222,128,.12);color:#4ade80;border:1px solid rgba(74,222,128,.3);border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;">✓ ${t('ui_enabled')}</span>`
+      : `<span style="background:rgba(255,255,255,.05);color:var(--text-subtle);border:1px solid var(--border);border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;">${t('ui_disabled')}</span>`
 
     const ollamaBadge = st.ollama
-      ? '<span style="background:rgba(74,222,128,.12);color:#4ade80;border:1px solid rgba(74,222,128,.3);border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;margin-left:8px;">⬤ Ollama online</span>'
-      : '<span style="background:rgba(239,68,68,.1);color:#f87171;border:1px solid rgba(239,68,68,.3);border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;margin-left:8px;">⬤ Ollama offline</span>'
+      ? `<span style="background:rgba(74,222,128,.12);color:#4ade80;border:1px solid rgba(74,222,128,.3);border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;margin-left:8px;">⬤ ${t('ai_ollamaOnline')}</span>`
+      : `<span style="background:rgba(239,68,68,.1);color:#f87171;border:1px solid rgba(239,68,68,.3);border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;margin-left:8px;">⬤ ${t('ai_ollamaOffline')}</span>`
 
     const modeBadge = st.mode === 'semantic'
-      ? '<span style="background:rgba(168,85,247,.15);color:#a855f7;border:1px solid rgba(168,85,247,.3);border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;margin-left:8px;">Semantic search active</span>'
-      : '<span style="background:rgba(255,255,255,.06);color:var(--text-subtle);border:1px solid var(--border);border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;margin-left:8px;">Keyword search (fallback)</span>'
-    const indexBadge = `<span style="color:var(--text-subtle);font-size:12px;margin-left:10px;">${st.indexed ?? 0} documents indexed · Model: ${st.model || 'nomic-embed-text'}</span>`
+      ? `<span style="background:rgba(168,85,247,.15);color:#a855f7;border:1px solid rgba(168,85,247,.3);border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;margin-left:8px;">${t('ai_semanticActive')}</span>`
+      : `<span style="background:rgba(255,255,255,.06);color:var(--text-subtle);border:1px solid var(--border);border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;margin-left:8px;">${t('ai_keywordFallback')}</span>`
+    const indexBadge = `<span style="color:var(--text-subtle);font-size:12px;margin-left:10px;">${st.indexed ?? 0} ${t('ai_docsIndexed')} ${st.model || 'nomic-embed-text'}</span>`
 
     badge.innerHTML = enabledBadge + (cfg.aiEnabled !== false ? ollamaBadge + modeBadge + indexBadge : '')
   } catch {
@@ -5127,10 +5488,10 @@ async function openOrgUnitModal(id) {
   const units = _ORG_UNITS.length ? _ORG_UNITS : await loadOrgUnits()
   const unit = id ? units.find(u => u.id === id) : null
   const typeOpts = [
-    { v:'cio',      l:'CIO' },
-    { v:'group',    l:'Group / Central' },
-    { v:'local',    l:'Local' },
-    { v:'external', l:'External' },
+    { v:'cio',      l:t('org_typeCio') },
+    { v:'group',    l:t('org_typeGroup') },
+    { v:'local',    l:t('org_typeLocal') },
+    { v:'external', l:t('org_typeExternal') },
   ]
   const parentOpts = units.filter(u => u.id !== id)
     .map(u => `<option value="${u.id}" ${unit?.parentId===u.id?'selected':''}>${escHtml(u.name)}</option>`)
@@ -5231,25 +5592,25 @@ async function getOrgUnitOptions(selectedId) {
 // ── Admin: Ende Organisationsdaten / Audit / Wartung ─────────────────────────
 
 const ROLES_LIST = [
-  { id: 'reader',       label: 'reader – Read access' },
-  { id: 'revision',     label: 'revision – Internal audit (read-only)' },
-  { id: 'editor',       label: 'editor – Create/edit content' },
-  { id: 'dept_head',    label: 'dept_head – Department head' },
-  { id: 'qmb',          label: 'qmb – Quality management officer' },
-  { id: 'contentowner', label: 'contentowner – CISO / ISB / DPO (approve, GDPR, risks)' },
-  { id: 'auditor',      label: 'auditor – ICS/OT security / Risk auditor' },
-  { id: 'admin',        label: 'admin – System administrator (all rights)' },
+  { id: 'reader',       get label() { return t('role_reader') } },
+  { id: 'revision',     get label() { return t('role_revision') } },
+  { id: 'editor',       get label() { return t('role_editor') } },
+  { id: 'dept_head',    get label() { return t('role_deptHead') } },
+  { id: 'qmb',          get label() { return t('role_qmb') } },
+  { id: 'contentowner', get label() { return t('role_contentowner') } },
+  { id: 'auditor',      get label() { return t('role_auditor') } },
+  { id: 'admin',        get label() { return t('role_admin') } },
 ]
 
 // Organisational functions (independent of RBAC rank)
 const FUNCTIONS_LIST = [
-  { id: 'ciso',         label: 'CISO – Chief Information Security Officer',   icon: 'ph-shield-warning' },
-  { id: 'dso',          label: 'DPO – Data Protection Officer',               icon: 'ph-lock-key' },
-  { id: 'qmb',          label: 'QMO – Quality Management Officer',            icon: 'ph-seal-check' },
-  { id: 'bcm_manager',  label: 'BCM Manager – Business Continuity',           icon: 'ph-lifebuoy' },
-  { id: 'dept_head',    label: 'Department Head',                             icon: 'ph-users-three' },
-  { id: 'auditor',      label: 'Internal Auditor',                            icon: 'ph-magnifying-glass' },
-  { id: 'admin_notify', label: 'Admin Notification (Contracts / Reviews)',    icon: 'ph-bell' },
+  { id: 'ciso',         get label() { return t('fn_ciso') },        icon: 'ph-shield-warning' },
+  { id: 'dso',          get label() { return t('fn_dso') },         icon: 'ph-lock-key' },
+  { id: 'qmb',          get label() { return t('fn_qmb') },         icon: 'ph-seal-check' },
+  { id: 'bcm_manager',  get label() { return t('fn_bcmManager') },  icon: 'ph-lifebuoy' },
+  { id: 'dept_head',    get label() { return t('fn_deptHead') },    icon: 'ph-users-three' },
+  { id: 'auditor',      get label() { return t('fn_auditor') },     icon: 'ph-magnifying-glass' },
+  { id: 'admin_notify', get label() { return t('fn_adminNotify') }, icon: 'ph-bell' },
 ]
 
 // Hilfsfunktion: Funktions-Label aus ID
@@ -5385,11 +5746,11 @@ function openUserModal(user) {
             <div>
               <label class="form-label">${isEdit ? t('settings_pwNew') : `${t('org_smtpPassword')} *`}</label>
               <input id="uModalPw" class="form-input" type="password"
-                placeholder="${isEdit ? 'Leave blank = unchanged' : 'At least 6 characters'}" />
+                placeholder="${isEdit ? t('admin_pwLeaveBlankPh') : t('admin_pwMinCharsPh')}" />
             </div>
             <div>
               <label class="form-label">${isEdit ? t('admin_confirmPassword') : `${t('settings_pwRepeat')} ${t('org_smtpPassword')} *`}</label>
-              <input id="uModalPw2" class="form-input" type="password" placeholder="Repeat password" />
+              <input id="uModalPw2" class="form-input" type="password" placeholder="${t('admin_pwRepeatPh')}" />
             </div>
           </div>
           <p id="uModalError" style="color:var(--danger-text);font-size:12px;display:none;margin:0;"></p>
@@ -5926,26 +6287,26 @@ async function renderSettingsPanel() {
 
   const cisoSection = showCiso ? `
     <div class="settings-section">
-      <h4><i class="ph ph-shield-warning"></i> CISO / ISB – Incident Settings</h4>
-      <p class="settings-desc">Configuration for incident management and escalation.</p>
+      <h4><i class="ph ph-shield-warning"></i> ${t('set_incidentSettings')}</h4>
+      <p class="settings-desc">${t('set_incidentDesc')}</p>
       <div class="org-grid" style="max-width:600px">
-        <label class="org-label">Escalation e-mail</label>
+        <label class="org-label">${t('set_escalationEmail')}</label>
         <input class="input" id="cisoEscalationEmail" value="${escHtml(cs.escalationEmail||'')}" type="email" placeholder="ciso@company.com">
-        <label class="org-label">Incident response SLA (hrs)</label>
+        <label class="org-label">${t('set_incidentSla')}</label>
         <input class="input" id="cisoSLA" value="${cs.incidentResponseSLA||24}" type="number" min="1" max="168" style="width:100px">
-        <label class="org-label">Reportable from risk level</label>
+        <label class="org-label">${t('set_reportableFrom')}</label>
         <select class="select" id="cisoThreshold">
-          <option value="low"      ${cs.reportableThreshold==='low'      ?'selected':''}>Low</option>
-          <option value="medium"   ${cs.reportableThreshold==='medium'   ?'selected':''}>Medium</option>
-          <option value="high"     ${cs.reportableThreshold==='high'     ?'selected':''}>High</option>
-          <option value="critical" ${cs.reportableThreshold==='critical' ?'selected':''}>Critical</option>
+          <option value="low"      ${cs.reportableThreshold==='low'      ?'selected':''}>${t('riskl_low')}</option>
+          <option value="medium"   ${cs.reportableThreshold==='medium'   ?'selected':''}>${t('riskl_medium')}</option>
+          <option value="high"     ${cs.reportableThreshold==='high'     ?'selected':''}>${t('riskl_high')}</option>
+          <option value="critical" ${cs.reportableThreshold==='critical' ?'selected':''}>${t('riskl_critical')}</option>
         </select>
-        <label class="org-label">Reportable incident types</label>
+        <label class="org-label">${t('set_reportableTypes')}</label>
         <select class="select" id="cisoReportableTypes" multiple size="4" style="height:auto">${incTypeOpts}</select>
       </div>
       <div class="settings-actions" style="margin-top:10px">
         <button class="btn btn-primary btn-sm" onclick="saveCisoSettings()">
-          <i class="ph ph-floppy-disk"></i> Save CISO settings
+          <i class="ph ph-floppy-disk"></i> ${t('set_saveCiso')}
         </button>
       </div>
       <p id="cisoSaveMsg" style="font-size:13px;margin-top:6px;display:none"></p>
@@ -5953,27 +6314,27 @@ async function renderSettingsPanel() {
 
   const gdpoSection = showDso ? `
     <div class="settings-section">
-      <h4><i class="ph ph-lock-key"></i> DPO / GDPO – Data Protection Settings</h4>
+      <h4><i class="ph ph-lock-key"></i> ${t('set_gdprSettings')}</h4>
       <p class="settings-desc">Configuration for DSAR deadlines, reporting obligations and default texts.</p>
       <div class="org-grid" style="max-width:600px">
-        <label class="org-label">DSAR default deadline (days)</label>
+        <label class="org-label">${t('set_dsarDeadline')}</label>
         <input class="input" id="gdpoDsar" value="${gs.dsarDeadlineDays||30}" type="number" min="1" max="90" style="width:100px">
-        <label class="org-label">Extended DSAR deadline (days)</label>
+        <label class="org-label">${t('set_dsarDeadlineExt')}</label>
         <input class="input" id="gdpoDsarExt" value="${gs.dsarExtendedDays||90}" type="number" min="1" max="180" style="width:100px">
         <label class="org-label">72h reporting obligation active</label>
         <label style="display:flex;align-items:center;gap:6px;font-size:13px">
           <input type="checkbox" id="gdpo72h" ${gs.timer72hEnabled!==false?'checked':''}> Enabled
         </label>
-        <label class="org-label">Data protection authority</label>
+        <label class="org-label">${t('set_dpAuthority')}</label>
         <input class="input" id="gdpoDSA" value="${escHtml(gs.supervisoryAuthority||'')}" placeholder="e.g. ICO, CNIL, BfDI">
-        <label class="org-label">Authority contact / URL</label>
+        <label class="org-label">${t('set_authorityContact')}</label>
         <input class="input" id="gdpoDSAContact" value="${escHtml(gs.supervisoryContact||'')}">
-        <label class="org-label">Default DSAR response text</label>
+        <label class="org-label">${t('set_dsarDefaultText')}</label>
         <textarea class="input" id="gdpoDsarText" rows="3" style="resize:vertical">${escHtml(gs.dsarDefaultResponse||'')}</textarea>
       </div>
       <div class="settings-actions" style="margin-top:10px">
         <button class="btn btn-primary btn-sm" onclick="saveGdpoSettings()">
-          <i class="ph ph-floppy-disk"></i> Save DPO settings
+          <i class="ph ph-floppy-disk"></i> ${t('set_saveDpo')}
         </button>
       </div>
       <p id="gdpoSaveMsg" style="font-size:13px;margin-top:6px;display:none"></p>
@@ -5981,55 +6342,55 @@ async function renderSettingsPanel() {
 
   const icsSection = rank >= ROLE_RANK.contentowner ? `
     <div class="settings-section">
-      <h4><i class="ph ph-factory"></i> ICS / OT – Operational Technology Settings</h4>
+      <h4><i class="ph ph-factory"></i> ${t('set_icsSettings')}</h4>
       <p class="settings-desc">Configuration for OT/ICS environments (PLC, SCADA, field devices, building technology) per IEC 62443 / NIS2.</p>
       ${!is.otResponsible ? `<div class="settings-notice"><i class="ph ph-warning"></i> No OT security responsible assigned — position not yet filled.</div>` : ''}
       <div class="org-grid" style="max-width:600px;margin-top:10px">
-        <label class="org-label">OT security responsible</label>
-        <input class="input" id="icsResponsible" value="${escHtml(is.otResponsible||'')}" placeholder="Name (position not yet filled)">
+        <label class="org-label">${t('set_otResponsible')}</label>
+        <input class="input" id="icsResponsible" value="${escHtml(is.otResponsible||'')}" placeholder="${t('set_phNamePending')}">
         <label class="org-label">E-Mail</label>
         <input class="input" id="icsEmail" value="${escHtml(is.otResponsibleEmail||'')}" type="email" placeholder="ot-security@company.com">
-        <label class="org-label">OT/ICS Scope</label>
+        <label class="org-label">${t('set_otScope')}</label>
         <textarea class="input" id="icsScope" rows="2" style="resize:vertical" placeholder="e.g. Production line 1–3, SCADA plant north, building management">${escHtml(is.otScope||'')}</textarea>
-        <label class="org-label">Applied standard</label>
+        <label class="org-label">${t('set_appliedStandard')}</label>
         <select class="select" id="icsStandard">
           <option value="iec62443" ${(is.otStandard||'iec62443')==='iec62443'?'selected':''}>IEC 62443</option>
           <option value="vdi2182"  ${is.otStandard==='vdi2182' ?'selected':''}>VDI/VDE 2182</option>
           <option value="namur"    ${is.otStandard==='namur'   ?'selected':''}>NAMUR NA 163</option>
-          <option value="bsi"      ${is.otStandard==='bsi'     ?'selected':''}>BSI ICS Security Compendium</option>
-          <option value="other"    ${is.otStandard==='other'   ?'selected':''}>Other</option>
+          <option value="bsi"      ${is.otStandard==='bsi'     ?'selected':''}>${t('set_bsiIcsCompendium')}</option>
+          <option value="other"    ${is.otStandard==='other'   ?'selected':''}>${t('ui_other')}</option>
         </select>
-        <label class="org-label">NIS2 sector</label>
+        <label class="org-label">${t('set_nis2Sector')}</label>
         <select class="select" id="icsNis2Sector">
           <option value=""           ${!is.otNis2Sector            ?'selected':''}>— not applicable —</option>
-          <option value="energie"    ${is.otNis2Sector==='energie'   ?'selected':''}>Energy</option>
-          <option value="wasser"     ${is.otNis2Sector==='wasser'    ?'selected':''}>Drinking water / Wastewater</option>
-          <option value="transport"  ${is.otNis2Sector==='transport' ?'selected':''}>Transport / Traffic</option>
-          <option value="produktion" ${is.otNis2Sector==='produktion'?'selected':''}>Manufacturing</option>
-          <option value="chemie"     ${is.otNis2Sector==='chemie'    ?'selected':''}>Chemicals</option>
-          <option value="lebensmittel"${is.otNis2Sector==='lebensmittel'?'selected':''}>Food</option>
-          <option value="other"      ${is.otNis2Sector==='other'     ?'selected':''}>Other</option>
+          <option value="energie"    ${is.otNis2Sector==='energie'   ?'selected':''}>${t('set_sectorEnergy')}</option>
+          <option value="wasser"     ${is.otNis2Sector==='wasser'    ?'selected':''}>${t('set_sectorWater')}</option>
+          <option value="transport"  ${is.otNis2Sector==='transport' ?'selected':''}>${t('set_sectorTransport')}</option>
+          <option value="produktion" ${is.otNis2Sector==='produktion'?'selected':''}>${t('set_sectorManufacturing')}</option>
+          <option value="chemie"     ${is.otNis2Sector==='chemie'    ?'selected':''}>${t('set_sectorChemicals')}</option>
+          <option value="lebensmittel"${is.otNis2Sector==='lebensmittel'?'selected':''}>${t('set_sectorFood')}</option>
+          <option value="other"      ${is.otNis2Sector==='other'     ?'selected':''}>${t('ui_other')}</option>
         </select>
-        <label class="org-label">Critical infrastructure relevant</label>
+        <label class="org-label">${t('set_kritisRelevant')}</label>
         <label style="display:flex;align-items:center;gap:6px;font-size:13px">
           <input type="checkbox" id="icsKritis" ${is.otKritisRelevant?'checked':''}> Yes, critical infrastructure operator
         </label>
-        <label class="org-label">Network segmentation</label>
+        <label class="org-label">${t('set_networkSegmentation')}</label>
         <select class="select" id="icsSegmentation">
-          <option value="implemented" ${is.otNetworkSegmentation==='implemented'?'selected':''}>Fully implemented</option>
-          <option value="partial"     ${(is.otNetworkSegmentation||'partial')==='partial'?'selected':''}>Partially implemented</option>
-          <option value="planned"     ${is.otNetworkSegmentation==='planned'    ?'selected':''}>Planned</option>
+          <option value="implemented" ${is.otNetworkSegmentation==='implemented'?'selected':''}>${t('set_segFull')}</option>
+          <option value="partial"     ${(is.otNetworkSegmentation||'partial')==='partial'?'selected':''}>${t('set_segPartial')}</option>
+          <option value="planned"     ${is.otNetworkSegmentation==='planned'    ?'selected':''}>${t('ui_planned')}</option>
         </select>
-        <label class="org-label">Patch cycle (weeks)</label>
+        <label class="org-label">${t('set_patchCycle')}</label>
         <input class="input" id="icsPatchCycle" value="${is.otPatchCycleWeeks||12}" type="number" min="1" max="52" style="width:100px">
-        <label class="org-label">Maintenance window</label>
+        <label class="org-label">${t('set_maintenanceWindow')}</label>
         <input class="input" id="icsMaintenanceWindow" value="${escHtml(is.otMaintenanceWindow||'')}" placeholder="e.g. Sat 02:00–06:00">
-        <label class="org-label">Emergency contact (control room / shift)</label>
-        <input class="input" id="icsEmergencyContact" value="${escHtml(is.otEmergencyContact||'')}" placeholder="Phone or shift supervisor name">
+        <label class="org-label">${t('set_emergencyContact')}</label>
+        <input class="input" id="icsEmergencyContact" value="${escHtml(is.otEmergencyContact||'')}" placeholder="${t('set_phShiftContact')}">
       </div>
       <div class="settings-actions" style="margin-top:10px">
         <button class="btn btn-primary btn-sm" onclick="saveIcsSettings()">
-          <i class="ph ph-floppy-disk"></i> Save OT/ICS settings
+          <i class="ph ph-floppy-disk"></i> ${t('set_saveIcs')}
         </button>
       </div>
       <p id="icsSaveMsg" style="font-size:13px;margin-top:6px;display:none"></p>
@@ -6037,34 +6398,34 @@ async function renderSettingsPanel() {
 
   const revSection = rank >= ROLE_RANK.contentowner ? `
     <div class="settings-section">
-      <h4><i class="ph ph-magnifying-glass"></i> Internal Audit</h4>
+      <h4><i class="ph ph-magnifying-glass"></i> ${t('set_internalAudit')}</h4>
       <p class="settings-desc">Independent audit function of the internal control system (ICS). Internal Audit is free from instructions and reports directly to management or the supervisory board.</p>
       ${!rs.revResponsible ? `<div class="settings-notice"><i class="ph ph-warning"></i> No audit responsible assigned — position not yet filled.</div>` : ''}
       <div class="org-grid" style="max-width:600px;margin-top:10px">
-        <label class="org-label">Head of Internal Audit</label>
-        <input class="input" id="revResponsible" value="${escHtml(rs.revResponsible||'')}" placeholder="Name (position not yet filled)">
+        <label class="org-label">${t('set_headInternalAudit')}</label>
+        <input class="input" id="revResponsible" value="${escHtml(rs.revResponsible||'')}" placeholder="${t('set_phNamePending')}">
         <label class="org-label">E-Mail</label>
         <input class="input" id="revEmail" value="${escHtml(rs.revResponsibleEmail||'')}" type="email" placeholder="audit@company.com">
-        <label class="org-label">Audit scope</label>
+        <label class="org-label">${t('set_auditScope')}</label>
         <textarea class="input" id="revScope" rows="2" style="resize:vertical" placeholder="e.g. All group entities, finance and IT processes">${escHtml(rs.revScope||'')}</textarea>
-        <label class="org-label">Reports to</label>
+        <label class="org-label">${t('set_reportsTo')}</label>
         <select class="select" id="revReportsTo">
-          <option value="gf"                ${(rs.revReportsTo||'gf')==='gf'               ?'selected':''}>Management board</option>
-          <option value="aufsichtsrat"       ${rs.revReportsTo==='aufsichtsrat'             ?'selected':''}>Supervisory board</option>
-          <option value="prüfungsausschuss"  ${rs.revReportsTo==='prüfungsausschuss'        ?'selected':''}>Audit committee</option>
+          <option value="gf"                ${(rs.revReportsTo||'gf')==='gf'               ?'selected':''}>${t('set_mgmtBoard')}</option>
+          <option value="aufsichtsrat"       ${rs.revReportsTo==='aufsichtsrat'             ?'selected':''}>${t('set_supervisoryBoard')}</option>
+          <option value="prüfungsausschuss"  ${rs.revReportsTo==='prüfungsausschuss'        ?'selected':''}>${t('set_auditCommittee')}</option>
         </select>
-        <label class="org-label">Audit cycle (months)</label>
+        <label class="org-label">${t('set_auditCycle')}</label>
         <input class="input" id="revCycle" value="${rs.revCycleMonths||12}" type="number" min="1" max="36" style="width:100px">
-        <label class="org-label">Last internal audit</label>
+        <label class="org-label">${t('set_lastInternalAudit')}</label>
         <input class="input" id="revLastAudit" type="date" value="${rs.revLastAuditDate||''}">
-        <label class="org-label">Next planned audit</label>
+        <label class="org-label">${t('set_nextPlannedAudit')}</label>
         <input class="input" id="revNextAudit" type="date" value="${rs.revNextAuditDate||''}">
-        <label class="org-label">External auditor / CA (optional)</label>
+        <label class="org-label">${t('set_externalAuditor')}</label>
         <input class="input" id="revExternal" value="${escHtml(rs.revExternalSupport||'')}" placeholder="e.g. KPMG, PwC, Deloitte">
       </div>
       <div class="settings-actions" style="margin-top:10px">
         <button class="btn btn-primary btn-sm" onclick="saveRevisionSettings()">
-          <i class="ph ph-floppy-disk"></i> Save audit settings
+          <i class="ph ph-floppy-disk"></i> ${t('set_saveAudit')}
         </button>
       </div>
       <p id="revSaveMsg" style="font-size:13px;margin-top:6px;display:none"></p>
@@ -6072,39 +6433,39 @@ async function renderSettingsPanel() {
 
   const qmSection = rank >= ROLE_RANK.contentowner ? `
     <div class="settings-section">
-      <h4><i class="ph ph-medal"></i> QMO – Quality Management</h4>
+      <h4><i class="ph ph-medal"></i> ${t('set_qmSettings')}</h4>
       <p class="settings-desc">The Quality Management Officer (QMO) is formally required under ISO 9001:2015 Cl. 5.3 and is responsible for the Quality Management System (QMS) across the group including certification and surveillance audits.</p>
       ${!qs.qmResponsible ? `<div class="settings-notice"><i class="ph ph-warning"></i> No QMO assigned — position not yet filled.</div>` : ''}
       <div class="org-grid" style="max-width:600px;margin-top:10px">
-        <label class="org-label">QMO – Name</label>
-        <input class="input" id="qmResponsible" value="${escHtml(qs.qmResponsible||'')}" placeholder="Name (position not yet filled)">
+        <label class="org-label">${t('set_qmoName')}</label>
+        <input class="input" id="qmResponsible" value="${escHtml(qs.qmResponsible||'')}" placeholder="${t('set_phNamePending')}">
         <label class="org-label">E-Mail</label>
         <input class="input" id="qmEmail" value="${escHtml(qs.qmResponsibleEmail||'')}" type="email" placeholder="qmo@company.com">
-        <label class="org-label">QMS scope</label>
+        <label class="org-label">${t('set_qmScope')}</label>
         <textarea class="input" id="qmScope" rows="2" style="resize:vertical" placeholder="e.g. Development, production and sales at all sites">${escHtml(qs.qmScope||'')}</textarea>
-        <label class="org-label">Standard / norm</label>
+        <label class="org-label">${t('set_standardNorm')}</label>
         <select class="select" id="qmStandard">
           <option value="iso9001"   ${(qs.qmStandard||'iso9001')==='iso9001'  ?'selected':''}>ISO 9001:2015</option>
           <option value="iso9000"   ${qs.qmStandard==='iso9000'               ?'selected':''}>ISO 9000 (Fundamentals)</option>
           <option value="iatf16949" ${qs.qmStandard==='iatf16949'             ?'selected':''}>IATF 16949 (Automotive)</option>
           <option value="iso13485"  ${qs.qmStandard==='iso13485'              ?'selected':''}>ISO 13485 (Medical devices)</option>
           <option value="as9100"    ${qs.qmStandard==='as9100'                ?'selected':''}>AS9100 (Aerospace)</option>
-          <option value="other"     ${qs.qmStandard==='other'                 ?'selected':''}>Other</option>
+          <option value="other"     ${qs.qmStandard==='other'                 ?'selected':''}>${t('ui_other')}</option>
         </select>
-        <label class="org-label">Certification body</label>
+        <label class="org-label">${t('set_certBody')}</label>
         <input class="input" id="qmCertBody" value="${escHtml(qs.qmCertBody||'')}" placeholder="e.g. TÜV SÜD, DQS, Bureau Veritas, DNV">
-        <label class="org-label">Certificate valid until</label>
+        <label class="org-label">${t('set_certValidUntil')}</label>
         <input class="input" id="qmCertValid" type="date" value="${qs.qmCertValidUntil||''}">
-        <label class="org-label">Last surveillance audit</label>
+        <label class="org-label">${t('set_lastSurveillance')}</label>
         <input class="input" id="qmLastAudit" type="date" value="${qs.qmLastAuditDate||''}">
-        <label class="org-label">Next surveillance audit</label>
+        <label class="org-label">${t('set_nextSurveillance')}</label>
         <input class="input" id="qmNextAudit" type="date" value="${qs.qmNextAuditDate||''}">
-        <label class="org-label">Next recertification</label>
+        <label class="org-label">${t('set_nextRecert')}</label>
         <input class="input" id="qmRecert" type="date" value="${qs.qmRecertDate||''}">
       </div>
       <div class="settings-actions" style="margin-top:10px">
         <button class="btn btn-primary btn-sm" onclick="saveQmSettings()">
-          <i class="ph ph-floppy-disk"></i> Save QM settings
+          <i class="ph ph-floppy-disk"></i> ${t('set_saveQm')}
         </button>
       </div>
       <p id="qmSaveMsg" style="font-size:13px;margin-top:6px;display:none"></p>
@@ -6138,20 +6499,20 @@ async function renderSettingsPanel() {
 
         <!-- ── Personal Settings ── -->
         <div class="personal-settings-section">
-          <h3><i class="ph ph-user-circle"></i> Personal Settings</h3>
-          <p class="settings-desc" style="margin-bottom:16px">Password and two-factor authentication for <strong>${escHtml(username)}</strong>.</p>
+          <h3><i class="ph ph-user-circle"></i> ${t('set_personalSettings')}</h3>
+          <p class="settings-desc" style="margin-bottom:16px">${t('set_passwordFor')} <strong>${escHtml(username)}</strong>.</p>
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;max-width:760px">
 
             <!-- Change password -->
             <div>
-              <h4 style="margin:0 0 10px;font-size:.9rem"><i class="ph ph-lock-key"></i> Change password</h4>
+              <h4 style="margin:0 0 10px;font-size:.9rem"><i class="ph ph-lock-key"></i> ${t('set_changePassword')}</h4>
               <div style="display:flex;flex-direction:column;gap:8px">
-                <input class="input" id="pwOld" type="password" placeholder="Current password" autocomplete="current-password">
-                <input class="input" id="pwNew" type="password" placeholder="New password (min. 6 characters)" autocomplete="new-password">
-                <input class="input" id="pwConfirm" type="password" placeholder="Confirm new password" autocomplete="new-password">
+                <input class="input" id="pwOld" type="password" placeholder="${t('pw_current')}" autocomplete="current-password">
+                <input class="input" id="pwNew" type="password" placeholder="${t('pw_new')}" autocomplete="new-password">
+                <input class="input" id="pwConfirm" type="password" placeholder="${t('pw_confirm')}" autocomplete="new-password">
                 <button class="btn btn-primary btn-sm" onclick="saveMyPassword()">
-                  <i class="ph ph-floppy-disk"></i> Save password
+                  <i class="ph ph-floppy-disk"></i> ${t('pw_save')}
                 </button>
                 <p id="pwSaveMsg" style="font-size:13px;display:none"></p>
               </div>
@@ -6159,8 +6520,8 @@ async function renderSettingsPanel() {
 
             <!-- 2FA -->
             <div id="twofa-settings-block">
-              <h4 style="margin:0 0 10px;font-size:.9rem"><i class="ph ph-shield-check"></i> Two-factor authentication (TOTP)</h4>
-              <p id="twofa-status-msg" style="font-size:.82rem;color:var(--text-subtle);margin-bottom:10px">Loading status…</p>
+              <h4 style="margin:0 0 10px;font-size:.9rem"><i class="ph ph-shield-check"></i> ${t('set_twoFactor')}</h4>
+              <p id="twofa-status-msg" style="font-size:.82rem;color:var(--text-subtle);margin-bottom:10px">${t('twofa_loadingStatus')}</p>
               <div id="twofa-setup-area"></div>
             </div>
           </div>
@@ -6174,15 +6535,15 @@ async function renderSettingsPanel() {
 
         ${(rank >= ROLE_RANK.contentowner || fns.includes('ciso')) ? `
         <div class="settings-section" id="tmplMgmtSection" style="border-top:1px solid var(--border);padding-top:16px;margin-top:8px">
-          <h3><i class="ph ph-files"></i> Template Management</h3>
-          <p class="settings-desc">All templates grouped by type. Edit or delete draft templates.</p>
-          <div id="tmplMgmtContent"><p class="report-loading">Loading…</p></div>
+          <h3><i class="ph ph-files"></i> ${t('set_templateMgmt')}</h3>
+          <p class="settings-desc">${t('set_templatesDesc')}</p>
+          <div id="tmplMgmtContent"><p class="report-loading">${t('ui_loading')}</p></div>
         </div>` : ''}
 
         <div class="settings-section" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
           <p class="settings-desc" style="color:var(--text-subtle);font-size:12px">
-            <i class="ph ph-info"></i> System-wide configuration (users, entities, lists, organisation, audit) is located under
-            <strong>Admin</strong> in the navigation.
+            <i class="ph ph-info"></i> ${t('set_adminHint')}
+            <strong>${t('nav_admin')}</strong>.
           </p>
         </div>
       </div>
@@ -6208,10 +6569,10 @@ async function loadTmplManagement() {
 
   // Fetch all templates (no type filter = all)
   const res = await fetch('/templates', { headers: apiHeaders() })
-  if (!res.ok) { el.innerHTML = '<p class="report-empty">Error loading templates.</p>'; return }
+  if (!res.ok) { el.innerHTML = `<p class="report-empty">${t('err_load')}</p>`; return }
   const all = (await res.json()).filter(t => !t.deletedAt)
 
-  if (all.length === 0) { el.innerHTML = '<p class="report-empty">No templates found.</p>'; return }
+  if (all.length === 0) { el.innerHTML = `<p class="report-empty">${t('noTemplates')}</p>`; return }
 
   // Group by type
   const byType = {}
@@ -6256,10 +6617,10 @@ async function loadTmplManagement() {
         </h4>
         <table class="risk-table" style="width:100%;font-size:.85rem">
           <thead><tr>
-            <th style="width:110px">Type</th>
-            <th>Title</th>
-            <th style="width:100px">Status</th>
-            <th style="width:60px">Version</th>
+            <th style="width:110px">${t('col_type')}</th>
+            <th>${t('col_title')}</th>
+            <th style="width:100px">${t('col_status')}</th>
+            <th style="width:60px">${t('col_version')}</th>
             <th style="width:120px"></th>
           </tr></thead>
           <tbody>${rows}</tbody>
@@ -6296,7 +6657,7 @@ async function loadTmplManagement() {
             </h4>
             <table class="risk-table" style="width:100%;font-size:.85rem">
               <thead><tr>
-                <th style="width:110px">Type</th><th>Title</th><th style="width:100px">Status</th><th style="width:120px"></th>
+                <th style="width:110px">${t('col_type')}</th><th>${t('col_title')}</th><th style="width:100px">${t('col_status')}</th><th style="width:120px"></th>
               </tr></thead>
               <tbody>${trashRows}</tbody>
             </table>
@@ -6375,15 +6736,15 @@ async function _renderTwofaSettingsBlock() {
   } catch {}
 
   if (has2FA) {
-    statusMsg.innerHTML = '<span style="color:var(--success,#4ade80)"><i class="ph ph-check-circle"></i> 2FA is active.</span>'
+    statusMsg.innerHTML = `<span style="color:var(--success,#4ade80)"><i class="ph ph-check-circle"></i> ${t('twofa_active')}</span>`
     setupArea.innerHTML = `
-      <p style="font-size:.82rem;color:var(--text-subtle);margin-bottom:8px">You can disable 2FA — this significantly reduces account security.</p>
+      <p style="font-size:.82rem;color:var(--text-subtle);margin-bottom:8px">${t('twofa_disableWarn')}</p>
       <button class="btn btn-sm" style="border-color:var(--danger-text);color:var(--danger-text)" onclick="disable2FA()">
-        <i class="ph ph-shield-slash"></i> Disable 2FA
+        <i class="ph ph-shield-slash"></i> ${t('twofa_disable')}
       </button>
       <p id="twofaMsg" style="font-size:13px;margin-top:8px;display:none"></p>`
   } else {
-    statusMsg.innerHTML = '<span style="color:#f0b429"><i class="ph ph-shield-warning"></i> 2FA is <strong>not</strong> active. Your account is only protected by a password.</span>'
+    statusMsg.innerHTML = `<span style="color:#f0b429"><i class="ph ph-shield-warning"></i> ${t('twofa_inactive')}</span>`
     // Load QR code
     try {
       const r = await fetch('/2fa/setup', { headers: apiHeaders() })
@@ -6392,16 +6753,16 @@ async function _renderTwofaSettingsBlock() {
         const qrDataUrl = qrDataUri
         setupArea.innerHTML = `
           <div class="personal-2fa-qr">
-            <p style="font-size:.82rem;color:var(--text-subtle);margin:0">Scan this QR code with your authenticator app (Google Authenticator, Aegis, …):</p>
+            <p style="font-size:.82rem;color:var(--text-subtle);margin:0">${t('twofa_scan')}</p>
             <img src="${qrDataUrl}" alt="2FA QR Code" width="180" height="180">
             <details style="font-size:.78rem;color:var(--text-subtle)">
-              <summary style="cursor:pointer">Manual key (if QR code cannot be scanned)</summary>
+              <summary style="cursor:pointer">${t('twofa_manualKey')}</summary>
               <code style="font-family:monospace;word-break:break-all">${escHtml(secret||'')}</code>
             </details>
             <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
-              <input class="input" id="totpVerifyCode" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit code" style="width:140px">
+              <input class="input" id="totpVerifyCode" type="text" inputmode="numeric" maxlength="6" placeholder="${t('twofa_codePh')}" style="width:140px">
               <button class="btn btn-primary btn-sm" onclick="verify2FA()">
-                <i class="ph ph-check"></i> Enable
+                <i class="ph ph-check"></i> ${t('twofa_enable')}
               </button>
             </div>
             <p id="twofaMsg" style="font-size:13px;margin-top:4px;display:none"></p>
@@ -6410,7 +6771,7 @@ async function _renderTwofaSettingsBlock() {
         setupArea.innerHTML = '<p style="color:var(--danger-text);font-size:.82rem">2FA module not available.</p>'
       }
     } catch {
-      setupArea.innerHTML = '<p style="color:var(--danger-text);font-size:.82rem">Error loading 2FA setup.</p>'
+      setupArea.innerHTML = `<p style="color:var(--danger-text);font-size:.82rem">${t('twofa_setupError')}</p>`
     }
   }
 }
@@ -6570,10 +6931,12 @@ function loadTemplate(t) {
     updateReviewHint(t.nextReviewDate)
   }
   renderLifecycleActions(t)
+  renderWebdavPublishBar(t)
   renderTmplControlsBar(t)
   renderTmplEntityBar(t)
   renderAttachmentsBar(t)
   renderBreadcrumb(t)
+  applyTemplateViewMode(t)
   // Kind-Seite + Verschieben nur für contentowner+
   const rank = ROLE_RANK[getCurrentRole()] || 0
   const canMove = rank >= ROLE_RANK.contentowner
@@ -6581,6 +6944,159 @@ function loadTemplate(t) {
   if (btnChild) btnChild.style.display = canMove ? '' : 'none'
   const btnMove = dom('btnMovePage')
   if (btnMove) btnMove.style.display = canMove ? '' : 'none'
+}
+
+// ── #61: Leseansicht statt Eingabefeld ───────────────────────────────────────
+//
+// Bis hierher bekam JEDE Rolle das Autoren-Eingabefeld zu sehen — ein Leser
+// also rohen Markdown-Quelltext in einer 240px hohen Textarea. Wer nicht
+// bearbeiten darf, sieht jetzt das gerenderte Dokument; Bearbeiter koennen
+// zwischen beidem umschalten.
+let _tmplPreviewOn = false
+
+function templateCanEdit() {
+  return (ROLE_RANK[getCurrentRole()] || 0) >= ROLE_RANK.editor
+}
+
+/** Rendert Markdown sicher: kein Roh-HTML, keine javascript:-Verweise. */
+function renderMarkdownSafe(md) {
+  const text = String(md || '')
+  if (typeof marked === 'undefined') return `<pre>${escHtml(text)}</pre>`
+  // Eingebettetes HTML entschaerfen, ohne Markdown zu zerstoeren: Nur '<'
+  // neutralisieren (damit kein Tag entsteht) — '>' bleibt, sonst brechen
+  // Blockzitate. Der Inhalt stammt aus dem eigenen Haus, wandert aber auch auf
+  // die login-freie Bestaetigungsseite, deshalb ueberhaupt diese Vorsicht.
+  const html = marked.parse(text.replace(/</g, '&lt;'))
+  const box = document.createElement('div')
+  box.innerHTML = html
+  box.querySelectorAll('a[href]').forEach(a => {
+    if (/^\s*javascript:/i.test(a.getAttribute('href') || '')) a.removeAttribute('href')
+    else { a.target = '_blank'; a.rel = 'noopener noreferrer' }
+  })
+  return box.innerHTML
+}
+
+/** Zeigt Editor oder Leseansicht, je nach Recht und Umschalter. */
+function applyTemplateViewMode(tmpl) {
+  const editor = dom('contentEditor')
+  const viewer = dom('contentViewer')
+  const save   = dom('btnSave')
+  const prev   = dom('btnPreview')
+  const label  = dom('btnPreviewLabel')
+  if (!editor || !viewer) return
+
+  const canEdit = templateCanEdit()
+  const showViewer = !canEdit || _tmplPreviewOn
+
+  if (showViewer) viewer.innerHTML = renderMarkdownSafe(tmpl ? tmpl.content : editor.value)
+  viewer.style.display = showViewer ? '' : 'none'
+  editor.style.display = showViewer ? 'none' : ''
+
+  // Ohne Schreibrecht gibt es nichts zu speichern und nichts umzuschalten.
+  if (save) save.style.display = canEdit ? '' : 'none'
+  if (prev) prev.style.display = canEdit ? '' : 'none'
+  if (label) label.textContent = _tmplPreviewOn ? t('tmpl_edit') : t('tmpl_preview')
+  document.querySelectorAll('#inputTitle, #inputNextReview').forEach(el => { el.readOnly = !canEdit })
+}
+
+// ── #61: PDF-Ausgabe fuer Richtlinien ────────────────────────────────────────
+//
+// Bisher gab es PDF fuer Reports, Findings und Guidance — ausgerechnet fuer die
+// Richtlinien selbst nicht. Aufbau wie _printGuidanceDocs: eigenes Fenster,
+// Druckdialog, keine Abhaengigkeit.
+
+/** Dateiname nach Muster: Titel_vVERSION_STATUS_JJJJ-MM-TT */
+function templateFileName(tmpl) {
+  const clean = String(tmpl.title || 'document')
+    .replace(/[^\p{L}\p{N}]+/gu, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60) || 'document'
+  const version = tmpl.version ? `_v${tmpl.version}` : ''
+  const status  = tmpl.status ? `_${tmpl.status}` : ''
+  return `${clean}${version}${status}_${new Date().toISOString().slice(0, 10)}`
+}
+
+function printCurrentTemplate() {
+  if (!currentTemplate) return
+  _printTemplates([currentTemplate], templateFileName(currentTemplate))
+}
+
+/**
+ * Druckfenster fuer eine oder mehrere Richtlinien.
+ * `name` wird als Fenster- und Dokumenttitel gesetzt — die meisten Browser
+ * uebernehmen ihn als Vorschlag fuer den Dateinamen beim "Als PDF speichern".
+ */
+function _printTemplates(docs, name) {
+  if (!docs || !docs.length) return alert(t('tmpl_noneToPrint'))
+
+  const body = docs.map(d => `
+    <section class="doc-section">
+      <h1 class="doc-title">${escHtml(d.title || '')}</h1>
+      <div class="doc-meta">
+        ${escHtml(t('col_type'))}: ${escHtml(d.type || '—')} ·
+        ${escHtml(t('col_status'))}: ${escHtml(d.status || '—')}
+        ${d.version ? ` · ${escHtml(t('tmpl_version'))}: ${escHtml(String(d.version))}` : ''}
+        ${d.owner ? ` · ${escHtml(t('col_owner'))}: ${escHtml(d.owner)}` : ''}
+        ${d.nextReviewDate ? ` · ${escHtml(t('tmpl_nextReview'))} ${escHtml(String(d.nextReviewDate).slice(0, 10))}` : ''}
+      </div>
+      <div class="doc-body">${renderMarkdownSafe(d.content)}</div>
+    </section>`).join('<div class="page-break"></div>')
+
+  const win = window.open('', '_blank')
+  if (!win) return alert(t('err_popupBlocked'))
+  win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8">
+    <title>${escHtml(name || 'documents')}</title>
+    <style>
+      body { font-family: Arial, sans-serif; font-size: 12px; color: #111; margin: 24px; max-width: 900px; }
+      h1.doc-title { font-size: 18px; border-bottom: 2px solid #333; padding-bottom: 6px; margin: 0 0 4px; }
+      .doc-meta { font-size: 10.5px; color: #666; margin-bottom: 14px; }
+      h1,h2,h3 { margin-top: 1.2em; } h2 { font-size: 15px; } h3 { font-size: 13px; }
+      table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 11px; }
+      th, td { border: 1px solid #ccc; padding: 4px 8px; text-align: left; }
+      th { background: #f0f0f0; font-weight: bold; }
+      pre, code { background: #f5f5f5; padding: 2px 4px; font-size: 11px; border-radius: 3px; }
+      pre { padding: 8px; white-space: pre-wrap; word-break: break-all; }
+      .page-break { page-break-after: always; }
+      .doc-section { margin-bottom: 24px; }
+      .print-foot { font-size: 10px; color: #999; margin-top: 20px; }
+      @media print { body { margin: 0; } .print-foot { position: fixed; bottom: 0; } }
+    </style></head><body>
+    ${body}
+    <div class="print-foot">ISMS Builder · ${escHtml(name || '')} · ${new Date().toLocaleDateString()}</div>
+    <script>window.onload = () => { window.print() }<\/script>
+  </body></html>`)
+  win.document.close()
+}
+
+/** Vom Export-Knopf im Listen-Panel: aktiver Typ + gewaehlter Status. */
+function exportTemplateSet() {
+  const status = dom('tmplExportStatus')?.value || ''
+  printTemplateSet(_activeTemplateType, status)
+}
+
+/** Sammelausgabe: alle Dokumente eines Typs, gefiltert nach Status. */
+async function printTemplateSet(type, status) {
+  const res = await fetch('/templates', { headers: apiHeaders('reader') })
+  if (!res.ok) return alert(t('err_load'))
+  const all = await res.json()
+  let docs = all.filter(d => !type || d.type === type)
+  if (status) docs = docs.filter(d => d.status === status)
+  if (!docs.length) return alert(t('tmpl_noneToPrint'))
+
+  // Volltext nachladen: die Uebersicht liefert nicht immer den Inhalt mit.
+  const full = []
+  for (const d of docs) {
+    const r = await fetch(`/template/${encodeURIComponent(d.type)}/${encodeURIComponent(d.id)}`,
+      { headers: apiHeaders('reader') })
+    full.push(r.ok ? await r.json() : d)
+  }
+  const label = [type || t('filter_allTypes'), status || t('filter_allStatus')].join('_')
+  _printTemplates(full, `ISMS_${label}_${new Date().toISOString().slice(0, 10)}`)
+}
+
+function toggleTemplatePreview() {
+  _tmplPreviewOn = !_tmplPreviewOn
+  applyTemplateViewMode(currentTemplate)
 }
 
 async function renderBreadcrumb(t) {
@@ -7247,11 +7763,11 @@ function createFromModal(){
 // ════════════════════════════════════════════════════════════
 
 const GUIDANCE_CATS = [
-  { id: 'systemhandbuch',  label: 'Systemhandbuch',      icon: 'ph-book-open' },
-  { id: 'rollen',          label: 'Rollen',              icon: 'ph-users-three' },
-  { id: 'policy-prozesse', label: 'Policy-Prozesse',     icon: 'ph-flow-arrow' },
-  { id: 'soa-audit',       label: 'SoA & Audit',         icon: 'ph-shield-check' },
-  { id: 'admin-intern',    label: 'Admin-Dokumentation', icon: 'ph-lock-key',   minRole: 'admin' },
+  { id: 'systemhandbuch',  get label() { return t('guidance_catSystemhandbuch') }, icon: 'ph-book-open' },
+  { id: 'rollen',          get label() { return t('guidance_catRollen') },         icon: 'ph-users-three' },
+  { id: 'policy-prozesse', get label() { return t('guidance_catPolicyProzesse') }, icon: 'ph-flow-arrow' },
+  { id: 'soa-audit',       get label() { return t('guidance_catSoaAudit') },       icon: 'ph-shield-check' },
+  { id: 'admin-intern',    get label() { return t('guidance_catAdminIntern') },    icon: 'ph-lock-key',   minRole: 'admin' },
 ]
 
 let _guidanceDocs  = []
@@ -7273,21 +7789,21 @@ async function renderGuidance() {
 
   container.innerHTML = `
     <div class="guidance-header">
-      <h2><i class="ph ph-compass"></i> Guidance & Dokumentation</h2>
+      <h2><i class="ph ph-compass"></i> ${t('guidance_pageTitle')}</h2>
       <div class="guidance-header-actions" id="guidanceHeaderActions">
         <div class="guidance-search-wrap">
           <i class="ph ph-magnifying-glass guidance-search-icon"></i>
           <input id="guidanceSearchInput" class="guidance-search-input" type="search"
-            placeholder="Dokumente durchsuchen…"
+            placeholder="${t('guidance_searchPh')}"
             oninput="onGuidanceSearchInput(this.value)"
             onkeydown="if(event.key==='Escape'){this.value='';onGuidanceSearchInput('')}" />
         </div>
         ${canEdit ? `
           <button class="btn btn-secondary btn-sm" onclick="openGuidanceEditor()">
-            <i class="ph ph-plus"></i> Neu
+            <i class="ph ph-plus"></i> ${t('guidance_new')}
           </button>
           <button class="btn btn-secondary btn-sm" onclick="openGuidanceUpload()">
-            <i class="ph ph-upload-simple"></i> Upload
+            <i class="ph ph-upload-simple"></i> ${t('guidance_upload')}
           </button>
         ` : ''}
       </div>
@@ -7306,14 +7822,14 @@ async function renderGuidance() {
     <div class="guidance-body">
       <div class="guidance-list-col">
         <div class="guidance-list-header">
-          <span>Dokumente</span>
+          <span>${t('guidance_documents')}</span>
         </div>
         <ul class="guidance-doc-list" id="guidanceDocList"></ul>
       </div>
       <div class="guidance-viewer-col" id="guidanceViewerCol">
         <div class="guidance-empty">
           <i class="ph ph-file-text"></i>
-          <span>Select a document</span>
+          <span>${t('guidance_selectDoc')}</span>
         </div>
       </div>
     </div>
@@ -7340,7 +7856,7 @@ function renderGuidanceList() {
   const ul = dom('guidanceDocList')
   if (!ul) return
   if (_guidanceDocs.length === 0) {
-    ul.innerHTML = `<li style="padding:12px;color:var(--text-subtle);font-size:13px;">No documents</li>`
+    ul.innerHTML = `<li style="padding:12px;color:var(--text-subtle);font-size:13px;">${t('guidance_noDocuments')}</li>`
     return
   }
   ul.innerHTML = _guidanceDocs.map(d => {
@@ -7358,7 +7874,7 @@ function renderGuidanceList() {
 function renderGuidanceEmpty() {
   const col = dom('guidanceViewerCol')
   if (!col) return
-  col.innerHTML = `<div class="guidance-empty"><i class="ph ph-file-text"></i><span>Select a document</span></div>`
+  col.innerHTML = `<div class="guidance-empty"><i class="ph ph-file-text"></i><span>${t('guidance_selectDoc')}</span></div>`
 }
 
 function renderGuidanceDoc(doc) {
@@ -7385,9 +7901,9 @@ function renderGuidanceDoc(doc) {
     bodyHtml = `
       <div class="guidance-download-hint">
         <i class="ph ph-file-doc"></i>
-        <span>${escHtml(doc.filename || 'Document')}</span>
+        <span>${escHtml(doc.filename || t('guidance_documentFallback'))}</span>
         <a href="/guidance/${doc.id}/file" class="btn btn-primary" download="${escHtml(doc.filename || 'document')}">
-          <i class="ph ph-download-simple"></i> Download
+          <i class="ph ph-download-simple"></i> ${t('guidance_download')}
         </a>
       </div>`
   }
@@ -7399,11 +7915,11 @@ function renderGuidanceDoc(doc) {
         v${doc.version || 1}
       </span>
       ${doc.type === 'markdown' || doc.type === 'html' ? `
-        <button class="btn btn-secondary btn-sm" onclick="printGuidanceDoc('${doc.id}')" title="Dieses Dokument als PDF drucken">
+        <button class="btn btn-secondary btn-sm" onclick="printGuidanceDoc('${doc.id}')" title="${t('guidance_printDocTitle')}">
           <i class="ph ph-file-pdf"></i> PDF
         </button>` : ''}
       ${canEdit ? `<button class="btn btn-secondary btn-sm" onclick="openGuidanceEditor('${doc.id}')">
-        <i class="ph ph-pencil"></i> Edit
+        <i class="ph ph-pencil"></i> ${t('edit')}
       </button>` : ''}
       ${canDel ? `<button class="btn btn-sm" style="color:var(--danger-text);" onclick="deleteGuidanceDoc('${doc.id}')">
         <i class="ph ph-trash"></i>
@@ -7429,7 +7945,7 @@ function _printGuidanceDocs(docs) {
   const catLabel = GUIDANCE_CATS.find(c => c.id === _guidanceCat)?.label || _guidanceCat
   const title = docs.length === 1
     ? docs[0].title
-    : `ISMS Builder – ${catLabel} (${docs.length} Dokumente)`
+    : `ISMS Builder – ${catLabel} (${t('guidance_docsCount', { n: docs.length })})`
 
   const bodyParts = docs.map(doc => {
     const html = (typeof marked !== 'undefined')
@@ -7504,7 +8020,7 @@ function renderGuidanceSearchResults(results, query) {
   const ul = dom('guidanceDocList')
   if (!ul) return
   if (results.length === 0) {
-    ul.innerHTML = `<li style="padding:12px;color:var(--text-subtle);font-size:13px;">${t('search_noResultsFor', { query: escHtml(query) })}</li>`
+    ul.innerHTML = `<li style="padding:12px;color:var(--text-subtle);font-size:13px;">${t('guidance_searchNoResults', { query: escHtml(query) })}</li>`
     renderGuidanceEmpty()
     return
   }
@@ -7560,27 +8076,27 @@ function openGuidanceEditor(docArg) {
     <div class="training-form-page">
       <div class="training-form-header">
         <button class="btn btn-secondary btn-sm" onclick="closeGuidanceEditor()">
-          <i class="ph ph-arrow-left"></i> Back
+          <i class="ph ph-arrow-left"></i> ${t('ui_back')}
         </button>
         <h3 class="training-form-title">
-          <i class="ph ph-pencil"></i> ${isEdit ? 'Edit Document' : 'New Document'}
+          <i class="ph ph-pencil"></i> ${isEdit ? t('guidance_editDocument') : t('guidance_newDocument')}
         </h3>
       </div>
       <div class="training-form-body">
         <div class="training-form-section">
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
             <div>
-              <label class="form-label">Title</label>
-              <input id="gEditTitle" class="form-input" value="${escHtml(doc?.title || '')}" placeholder="Document title…" />
+              <label class="form-label">${t('col_title')}</label>
+              <input id="gEditTitle" class="form-input" value="${escHtml(doc?.title || '')}" placeholder="${t('guidance_titlePh')}" />
             </div>
             <div>
-              <label class="form-label">Category</label>
+              <label class="form-label">${t('col_category')}</label>
               <select id="gEditCat" class="select">${cats}</select>
             </div>
           </div>
           ${!isEdit ? `
             <div style="margin-bottom:12px;">
-              <label class="form-label">Type</label>
+              <label class="form-label">${t('col_type')}</label>
               <select id="gEditType" class="select">
                 <option value="markdown">Markdown</option>
                 <option value="html">HTML</option>
@@ -7589,8 +8105,8 @@ function openGuidanceEditor(docArg) {
           ` : ''}
           <div id="gEditContentArea">
             <div class="guidance-editor-tabs">
-              <button class="guidance-editor-tab active" onclick="switchGuidanceEditorTab('edit', this)">Edit</button>
-              <button class="guidance-editor-tab" onclick="switchGuidanceEditorTab('preview', this)">Preview</button>
+              <button class="guidance-editor-tab active" onclick="switchGuidanceEditorTab('edit', this)">${t('edit')}</button>
+              <button class="guidance-editor-tab" onclick="switchGuidanceEditorTab('preview', this)">${t('guidance_preview')}</button>
             </div>
             <textarea id="gEditContent" class="form-textarea" rows="16"
               oninput="refreshGuidancePreview()">${escHtml(doc?.content || '')}</textarea>
@@ -7601,9 +8117,9 @@ function openGuidanceEditor(docArg) {
           </div>
         </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;padding:12px 0;">
-          <button class="btn btn-secondary" onclick="closeGuidanceEditor()">Cancel</button>
+          <button class="btn btn-secondary" onclick="closeGuidanceEditor()">${t('ui_cancel')}</button>
           <button class="btn btn-primary" onclick="saveGuidanceEditor('${isEdit ? doc.id : ''}')">
-            <i class="ph ph-floppy-disk"></i> Save
+            <i class="ph ph-floppy-disk"></i> ${t('ui_save')}
           </button>
         </div>
       </div>
@@ -7687,38 +8203,38 @@ function openGuidanceUpload() {
     <div class="training-form-page">
       <div class="training-form-header">
         <button class="btn btn-secondary btn-sm" onclick="closeGuidanceUpload()">
-          <i class="ph ph-arrow-left"></i> Back
+          <i class="ph ph-arrow-left"></i> ${t('ui_back')}
         </button>
         <h3 class="training-form-title">
-          <i class="ph ph-upload-simple"></i> Upload File
+          <i class="ph ph-upload-simple"></i> ${t('guidance_uploadFile')}
         </h3>
       </div>
       <div class="training-form-body">
         <div class="training-form-section">
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
             <div>
-              <label class="form-label">Title</label>
-              <input id="gUploadTitle" class="form-input" placeholder="Document title…" />
+              <label class="form-label">${t('col_title')}</label>
+              <input id="gUploadTitle" class="form-input" placeholder="${t('guidance_titlePh')}" />
             </div>
             <div>
-              <label class="form-label">Category</label>
+              <label class="form-label">${t('col_category')}</label>
               <select id="gUploadCat" class="select">${cats}</select>
             </div>
           </div>
           <div>
-            <label class="form-label">File (PDF, DOCX, DOC · max. 20 MB)</label>
+            <label class="form-label">${t('guidance_fileLabel')}</label>
             <div class="guidance-upload-area" onclick="dom('gUploadFile').click()">
               <i class="ph ph-file-arrow-up" style="font-size:32px;"></i>
-              <p id="gUploadFileLabel">Select file or drag here</p>
+              <p id="gUploadFileLabel">${t('guidance_selectFileHint')}</p>
             </div>
             <input type="file" id="gUploadFile" accept=".pdf,.docx,.doc" style="display:none;"
               onchange="updateGuidanceUploadLabel(this)" />
           </div>
         </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;padding:12px 0;">
-          <button class="btn btn-secondary" onclick="closeGuidanceUpload()">Cancel</button>
+          <button class="btn btn-secondary" onclick="closeGuidanceUpload()">${t('ui_cancel')}</button>
           <button class="btn btn-primary" onclick="submitGuidanceUpload()">
-            <i class="ph ph-upload-simple"></i> Upload
+            <i class="ph ph-upload-simple"></i> ${t('guidance_upload')}
           </button>
         </div>
       </div>
@@ -7991,16 +8507,16 @@ let RISK_TREATMENTS = [
   { id:'transfer', labelKey:'risk_treatmentTransfer' },
 ]
 const RISK_STATUSES = [
-  { id:'open',         label:'Open' },
-  { id:'in_treatment', label:'In Treatment' },
-  { id:'accepted',     label:'Accepted' },
-  { id:'closed',       label:'Closed' },
+  { id:'open',         get label() { return t('riskst_open') } },
+  { id:'in_treatment', get label() { return t('riskst_inTreatment') } },
+  { id:'accepted',     get label() { return t('riskst_accepted') } },
+  { id:'closed',       get label() { return t('riskst_closed') } },
 ]
 const RISK_LEVEL_CFG = {
-  low:      { label:'Low',      cls:'risk-low' },
-  medium:   { label:'Medium',   cls:'risk-medium' },
-  high:     { label:'High',     cls:'risk-high' },
-  critical: { label:'Critical', cls:'risk-critical' },
+  low:      { get label() { return t('riskl_low') },      cls:'risk-low' },
+  medium:   { get label() { return t('riskl_medium') },   cls:'risk-medium' },
+  high:     { get label() { return t('riskl_high') },     cls:'risk-high' },
+  critical: { get label() { return t('riskl_critical') }, cls:'risk-critical' },
 }
 
 /* CVSS v3.1 Severity Bands — FIRST.org (freely usable, attribution recommended)
@@ -8070,16 +8586,16 @@ async function renderRisk() {
   container.innerHTML = `
     <div class="risk-fullpage">
       <div class="risk-header">
-        <h2><i class="ph ph-warning"></i> Risk & Compliance</h2>
+        <h2><i class="ph ph-warning"></i> ${t('risk_pageTitle')}</h2>
         ${canManageRisks() ? `<button class="btn btn-primary btn-sm" onclick="openRiskModal()">
           <i class="ph ph-plus"></i> ${t('risk_new')}
         </button>` : ''}
       </div>
       <div class="risk-tab-bar">
         <button class="risk-tab active" data-tab="register"  onclick="switchRiskTab('register')"><i class="ph ph-table"></i> ${t('risk_register')}</button>
-        <button class="risk-tab"        data-tab="heatmap"   onclick="switchRiskTab('heatmap')"><i class="ph ph-grid-four"></i> Heatmap</button>
+        <button class="risk-tab"        data-tab="heatmap"   onclick="switchRiskTab('heatmap')"><i class="ph ph-grid-four"></i> ${t('risk_heatmapTab')}</button>
         <button class="risk-tab"        data-tab="treatments"onclick="switchRiskTab('treatments')"><i class="ph ph-list-checks"></i> ${t('risk_treatmentsTab')}</button>
-        <button class="risk-tab"        data-tab="calendar"  onclick="switchRiskTab('calendar')"><i class="ph ph-calendar"></i> Kalender</button>
+        <button class="risk-tab"        data-tab="calendar"  onclick="switchRiskTab('calendar')"><i class="ph ph-calendar"></i> ${t('risk_calendarTab')}</button>
         <button class="risk-tab"        data-tab="reports"   onclick="switchRiskTab('reports')"><i class="ph ph-chart-bar"></i> ${t('risk_reportsTab')}</button>
       </div>
       <div class="risk-tab-content" id="riskTabContent"></div>
@@ -8093,7 +8609,7 @@ async function switchRiskTab(tab) {
   document.querySelectorAll('.risk-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab))
   const content = dom('riskTabContent')
   if (!content) return
-  content.innerHTML = '<p class="report-loading">Loading…</p>'
+  content.innerHTML = `<p class="report-loading">${t('ui_loading')}</p>`
   if (tab === 'register')   await renderRiskRegister(content)
   if (tab === 'heatmap')    await renderRiskHeatmap(content)
   if (tab === 'treatments') await renderRiskTreatments(content)
@@ -8119,13 +8635,13 @@ async function renderRiskRegister(el) {
     <div class="risk-filter-bar">
       <select class="select risk-filter-sel" onchange="_riskFilterCat=this.value;switchRiskTab('register')">${catOpts}</select>
       <select class="select risk-filter-sel" onchange="_riskFilterStatus=this.value;switchRiskTab('register')">${stOpts}</select>
-      <span class="risk-filter-count">${risks.length} Risk${risks.length !== 1 ? 's' : ''}</span>
+      <span class="risk-filter-count">${risks.length} ${t('risk_countLabel')}</span>
     </div>
-    ${risks.length === 0 ? '<p class="risk-empty">No risks found.</p>' : `
+    ${risks.length === 0 ? `<p class="risk-empty">${t('risk_noRisksFound')}</p>` : `
     <table class="risk-table">
       <thead><tr>
-        <th>Level</th><th>Title</th><th>Category</th>
-        <th>W × S = Score</th><th>Treatment</th><th>Status</th><th>Owner</th><th style="width:70px;"></th>
+        <th>${t('risk_levelCol')}</th><th>${t('col_title')}</th><th>${t('col_category')}</th>
+        <th>${t('risk_wsScoreCol')}</th><th>${t('risk_treatmentCol')}</th><th>${t('col_status')}</th><th>${t('ui_owner')}</th><th style="width:70px;"></th>
       </tr></thead>
       <tbody>
         ${risks.map(r => {
@@ -8138,15 +8654,15 @@ async function renderRiskRegister(el) {
               <span class="risk-badge ${lv.cls}">${lv.label}</span>
               ${r.cvssScore != null ? cvssBadgeHtml(r.cvssScore) : ''}
             </td>
-            <td class="risk-title-cell">${escHtml(r.title)}${r.needsReview ? ` <span class="badge-review-pending" title="${t('risk_approvalRequired')}">&#9888; Review</span>` : ''}</td>
+            <td class="risk-title-cell">${escHtml(r.title)}${r.needsReview ? ` <span class="badge-review-pending" title="${t('risk_approvalRequired')}">&#9888; ${t('ui_review')}</span>` : ''}</td>
             <td>${escHtml(riskCatLabel(cat) || r.category)}</td>
             <td class="risk-score-cell">${r.probability} × ${r.impact} = <strong>${r.score}</strong></td>
             <td>${escHtml(riskTreatmentLabel(tr) || r.treatmentOption)}</td>
             <td><span class="risk-status-badge risk-st-${r.status}">${st?.label || r.status}</span></td>
             <td>${escHtml(r.owner || '—')}</td>
             <td onclick="event.stopPropagation()" class="risk-actions">
-              ${canEditRisk(r) ? `<button class="btn btn-secondary btn-sm" title="Edit" onclick="openRiskModal('${r.id}')"><i class="ph ph-pencil"></i></button>` : ''}
-              ${getCurrentRole()==='admin' ? `<button class="btn btn-sm" style="color:var(--danger-text)" title="Delete" onclick="deleteRisk('${r.id}')"><i class="ph ph-trash"></i></button>` : ''}
+              ${canEditRisk(r) ? `<button class="btn btn-secondary btn-sm" title="${escHtml(t('edit'))}" onclick="openRiskModal('${r.id}')"><i class="ph ph-pencil"></i></button>` : ''}
+              ${getCurrentRole()==='admin' ? `<button class="btn btn-sm" style="color:var(--danger-text)" title="${escHtml(t('delete'))}" onclick="deleteRisk('${r.id}')"><i class="ph ph-trash"></i></button>` : ''}
             </td>
           </tr>`
         }).join('')}
@@ -8318,11 +8834,11 @@ async function renderRiskCalendar(el) {
   const events = res.ok ? await res.json() : []
 
   const today = new Date().toISOString().slice(0, 10)
-  const typeLabel = { risk_due:'Due Date', risk_review:'Review', treatment_due:'Measure' }
+  const typeLabel = { risk_due:t('col_dueDate'), risk_review:t('ui_review'), treatment_due:t('risk_measure') }
   const typeCls   = { risk_due:'cal-due', risk_review:'cal-review', treatment_due:'cal-treatment' }
 
   if (events.length === 0) {
-    el.innerHTML = '<p class="risk-empty">No events recorded.</p>'
+    el.innerHTML = `<p class="risk-empty">${t('risk_noEvents')}</p>`
     return
   }
 
@@ -8357,7 +8873,7 @@ async function renderRiskReports(el) {
   const s       = sumRes.ok     ? await sumRes.json()     : null
   const allRisks = allRes.ok    ? await allRes.json()     : []
   const pending  = pendingRes.ok ? await pendingRes.json() : []
-  if (!s) { el.innerHTML = '<p class="report-error">Error loading</p>'; return }
+  if (!s) { el.innerHTML = `<p class="report-error">${t('risk_loadError')}</p>`; return }
 
   const scanRisks = allRisks.filter(r => r.source === 'greenbone-scan')
 
@@ -8380,14 +8896,14 @@ async function renderRiskReports(el) {
   el.innerHTML = `
     <div class="risk-report-grid">
       <div class="risk-report-card">
-        <h4>Total</h4>
+        <h4>${t('risk_totalCard')}</h4>
         <div class="risk-kpi-big">${s.total}</div>
-        <div class="risk-kpi-sub">Risks recorded</div>
+        <div class="risk-kpi-sub">${t('risk_recordedSub')}</div>
       </div>
       <div class="risk-report-card">
-        <h4>Open Measures</h4>
+        <h4>${t('risk_openMeasuresCard')}</h4>
         <div class="risk-kpi-big ${s.openTreatments > 0 ? 'risk-kpi-warn' : ''}">${s.openTreatments}</div>
-        <div class="risk-kpi-sub">Treatment plans open</div>
+        <div class="risk-kpi-sub">${t('risk_openMeasuresSub')}</div>
       </div>
       <div class="risk-report-card">
         <h4>${t('risk_byLevel')}</h4>
@@ -8414,17 +8930,17 @@ async function renderRiskReports(el) {
           </div>`).join('')}
       </div>
       <div class="risk-report-card risk-report-full">
-        <h4>Top 5 Risks (by Score)</h4>
+        <h4>${t('risk_top5Title')}</h4>
         <table class="risk-table">
-          <thead><tr><th>Title</th><th>Level</th><th>Score</th><th>Status</th></tr></thead>
-          <tbody>${top5rows || '<tr><td colspan="4" style="color:var(--text-subtle)">No risks</td></tr>'}</tbody>
+          <thead><tr><th>${t('col_title')}</th><th>${t('risk_levelCol')}</th><th>${t('risk_scoreCol')}</th><th>${t('col_status')}</th></tr></thead>
+          <tbody>${top5rows || `<tr><td colspan="4" style="color:var(--text-subtle)">${t('risk_noRisksShort')}</td></tr>`}</tbody>
         </table>
       </div>
       ${pending.length > 0 ? `
       <div class="risk-report-card risk-report-full scan-review-banner" style="border-color:#f59e0b">
         <h4><i class="ph ph-shield-warning" style="color:#f59e0b"></i> ${t('risk_approvalPending')} (${pending.length})</h4>
         <table class="risk-table">
-          <thead><tr><th>${t('col_title')}</th><th>CVSS</th><th>${t('findings_severity')}</th><th>Host</th><th>CVEs</th><th>${t('common_action')}</th></tr></thead>
+          <thead><tr><th>${t('col_title')}</th><th>CVSS</th><th>${t('findings_severity')}</th><th>${t('risk_hostCol')}</th><th>${t('risk_cvesCol')}</th><th>${t('common_action')}</th></tr></thead>
           <tbody>${pending.map(r => `<tr>
             <td>${escHtml(r.title)}</td>
             <td>${r.cvssScore != null ? cvssBadgeHtml(r.cvssScore) : '—'}</td>
@@ -8440,7 +8956,7 @@ async function renderRiskReports(el) {
       <div class="risk-report-card risk-report-full">
         <h4><i class="ph ph-scan" style="color:#3b82f6"></i> ${t('risk_scanImports')} (${scanRisks.length} ${t('risk_approved').toLowerCase()})</h4>
         <table class="risk-table">
-          <thead><tr><th>${t('col_title')}</th><th>CVSS</th><th>${t('findings_severity')}</th><th>CVEs</th><th>Score</th><th>${t('col_status')}</th><th>${t('risk_approvedBy')}</th></tr></thead>
+          <thead><tr><th>${t('col_title')}</th><th>CVSS</th><th>${t('findings_severity')}</th><th>${t('risk_cvesCol')}</th><th>${t('risk_scoreCol')}</th><th>${t('col_status')}</th><th>${t('risk_approvedBy')}</th></tr></thead>
           <tbody>${scanRisks.map(r => `<tr onclick="openRiskDetail('${r.id}')" style="cursor:pointer">
             <td>${escHtml(r.title)}</td>
             <td>${r.cvssScore != null ? cvssBadgeHtml(r.cvssScore) : '—'}</td>
@@ -8471,7 +8987,7 @@ async function openRiskDetail(id) {
   const cat = RISK_CATS.find(c => c.id === r.category)
   const tr  = RISK_TREATMENTS.find(t => t.id === r.treatmentOption)
   const st  = RISK_STATUSES.find(s => s.id === r.status)
-  const tpStatusLabel = { open:'Open', in_progress:'In Progress', completed:'Completed' }
+  const tpStatusLabel = { open:t('findings_statusOpen'), in_progress:t('findings_statusInProgress'), completed:t('risk_statusCompleted') }
 
   const el = dom('riskTabContent')
   if (!el) return
@@ -8535,12 +9051,12 @@ async function openRiskDetail(id) {
           <div class="risk-detail-row"><label>${t('col_category')}</label><span>${escHtml(riskCatLabel(cat)||r.category)}</span></div>
           <div class="risk-detail-row"><label>${t('risk_probability')}</label><span>${r.probability} / 5</span></div>
           <div class="risk-detail-row"><label>${t('risk_impact')}</label><span>${r.impact} / 5</span></div>
-          <div class="risk-detail-row"><label>Score</label><span><strong>${r.score}</strong> — <span class="risk-badge ${lv.cls}">${lv.label}</span></span></div>
+          <div class="risk-detail-row"><label>${t('risk_scoreCol')}</label><span><strong>${r.score}</strong> — <span class="risk-badge ${lv.cls}">${lv.label}</span></span></div>
           <div class="risk-detail-row"><label>${t('risk_treatmentOpt')}</label><span>${escHtml(riskTreatmentLabel(tr)||r.treatmentOption)}</span></div>
           <div class="risk-detail-row"><label>${t('col_status')}</label><span class="risk-status-badge risk-st-${r.status}">${st?.label||r.status}</span></div>
-          <div class="risk-detail-row"><label>Owner</label><span>${escHtml(r.owner||'—')}</span></div>
+          <div class="risk-detail-row"><label>${t('ui_owner')}</label><span>${escHtml(r.owner||'—')}</span></div>
           <div class="risk-detail-row"><label>${t('col_dueDate')}</label><span>${r.dueDate ? new Date(r.dueDate).toLocaleDateString() : '—'}</span></div>
-          <div class="risk-detail-row"><label>Review</label><span>${r.reviewDate ? new Date(r.reviewDate).toLocaleDateString('de-DE') : '—'}</span></div>
+          <div class="risk-detail-row"><label>${t('ui_review')}</label><span>${r.reviewDate ? new Date(r.reviewDate).toLocaleDateString('de-DE') : '—'}</span></div>
         </div>
       </div>
 
@@ -8584,7 +9100,7 @@ async function openRiskDetail(id) {
       </div>` : ''}
 
       ${r.linkedPolicies?.length ? `<div class="risk-detail-section" style="margin-top:16px">
-        <h4>Verknüpfte Policies (${r.linkedPolicies.length})</h4>
+        <h4>${t('risk_linkedPolicies')} (${r.linkedPolicies.length})</h4>
         <div class="tmpl-controls-bar" style="display:flex;flex-wrap:wrap;gap:6px;">
           ${r.linkedPolicies.map(c => `<span class="tmpl-bar-pill">${escHtml(c)}</span>`).join('')}
         </div>
@@ -8710,84 +9226,84 @@ async function openRiskModal(id) {
     <div class="risk-fullpage">
       <div class="risk-header">
         <button class="btn btn-secondary btn-sm" onclick="renderRisk()">
-          <i class="ph ph-arrow-left"></i> Back
+          <i class="ph ph-arrow-left"></i> ${t('common_back')}
         </button>
-        <h2><i class="ph ph-warning"></i> ${risk ? 'Edit Risk' : 'New Risk'}</h2>
+        <h2><i class="ph ph-warning"></i> ${risk ? t('risk_editRisk') : t('risk_new')}</h2>
       </div>
       <div class="risk-form-body">
         <div class="risk-form-grid">
 
           <div class="risk-form-card risk-form-full">
-            <h3 class="risk-form-section-title"><i class="ph ph-text-align-left"></i> Basic Information</h3>
+            <h3 class="risk-form-section-title"><i class="ph ph-text-align-left"></i> ${t('asset_basicInfo')}</h3>
             <div class="risk-form-row">
               <div class="risk-form-field risk-form-wide">
-                <label class="form-label">Title *</label>
-                <input id="rModalTitle" class="form-input" value="${escHtml(risk?.title||'')}" placeholder="Short, concise risk title…" />
+                <label class="form-label">${t('col_title')} *</label>
+                <input id="rModalTitle" class="form-input" value="${escHtml(risk?.title||'')}" placeholder="${t('risk_titlePh')}" />
               </div>
               <div class="risk-form-field">
-                <label class="form-label">Category</label>
+                <label class="form-label">${t('col_category')}</label>
                 <select id="rModalCat" class="select">${catOpts}</select>
               </div>
             </div>
             <div class="risk-form-field" style="margin-top:10px;">
-              <label class="form-label">Description</label>
-              <textarea id="rModalDesc" class="form-textarea" rows="3" placeholder="Detailed description of the risk…">${escHtml(risk?.description||'')}</textarea>
+              <label class="form-label">${t('ui_description')}</label>
+              <textarea id="rModalDesc" class="form-textarea" rows="3" placeholder="${t('risk_descPh')}">${escHtml(risk?.description||'')}</textarea>
             </div>
           </div>
 
           <div class="risk-form-card">
-            <h3 class="risk-form-section-title"><i class="ph ph-bug"></i> Threat & Vulnerability</h3>
+            <h3 class="risk-form-section-title"><i class="ph ph-bug"></i> ${t('risk_threatVulnTitle')}</h3>
             <div class="risk-form-field">
-              <label class="form-label">Threat</label>
-              <textarea id="rModalThreat" class="form-textarea" rows="3" placeholder="What threat exists?">${escHtml(risk?.threat||'')}</textarea>
+              <label class="form-label">${t('risk_threat')}</label>
+              <textarea id="rModalThreat" class="form-textarea" rows="3" placeholder="${t('risk_threatPh')}">${escHtml(risk?.threat||'')}</textarea>
             </div>
             <div class="risk-form-field" style="margin-top:10px;">
-              <label class="form-label">Vulnerability</label>
-              <textarea id="rModalVuln" class="form-textarea" rows="3" placeholder="Which vulnerability is being exploited?">${escHtml(risk?.vulnerability||'')}</textarea>
+              <label class="form-label">${t('risk_vulnerability')}</label>
+              <textarea id="rModalVuln" class="form-textarea" rows="3" placeholder="${t('risk_vulnPh')}">${escHtml(risk?.vulnerability||'')}</textarea>
             </div>
           </div>
 
           <div class="risk-form-card">
-            <h3 class="risk-form-section-title"><i class="ph ph-chart-line-up"></i> Risk Assessment</h3>
+            <h3 class="risk-form-section-title"><i class="ph ph-chart-line-up"></i> ${t('risk_assessment')}</h3>
             <div class="risk-form-row">
               <div class="risk-form-field">
-                <label class="form-label">Likelihood (1–5)</label>
+                <label class="form-label">${t('risk_likelihoodFull')}</label>
                 <select id="rModalProb" class="select" onchange="updateRiskScorePreview()">${scaleOpts('probability')}</select>
               </div>
               <div class="risk-form-field">
-                <label class="form-label">Impact (1–5)</label>
+                <label class="form-label">${t('risk_impactFull')}</label>
                 <select id="rModalImpact" class="select" onchange="updateRiskScorePreview()">${scaleOpts('impact')}</select>
               </div>
             </div>
             <div id="rScorePreview" class="risk-score-preview" style="margin-top:12px;"></div>
             <div class="risk-form-field" style="margin-top:12px;">
-              <label class="form-label">Treatment Option</label>
+              <label class="form-label">${t('risk_treatmentOpt')}</label>
               <select id="rModalTreat" class="select">${trOpts}</select>
             </div>
             <div class="risk-form-field" style="margin-top:10px;">
-              <label class="form-label">Risk Mitigation Measures</label>
+              <label class="form-label">${t('risk_mitigationMeasures')}</label>
               <textarea id="rModalMitigation" class="form-textarea" rows="4"
-                placeholder="Describe concrete measures to reduce, avoid or transfer this risk…">${escHtml(risk?.mitigationNotes||'')}</textarea>
+                placeholder="${t('risk_mitigationPh')}">${escHtml(risk?.mitigationNotes||'')}</textarea>
             </div>
           </div>
 
           <div class="risk-form-card">
-            <h3 class="risk-form-section-title"><i class="ph ph-clock"></i> Control & Dates</h3>
+            <h3 class="risk-form-section-title"><i class="ph ph-clock"></i> ${t('risk_controlDatesTitle')}</h3>
             <div class="risk-form-field">
-              <label class="form-label">Status</label>
+              <label class="form-label">${t('col_status')}</label>
               <select id="rModalStatus" class="select">${stOpts}</select>
             </div>
             <div class="risk-form-field" style="margin-top:10px;">
-              <label class="form-label">Owner / Responsible *</label>
-              <input id="rModalOwner" class="form-input" value="${escHtml(risk?.owner||'')}" placeholder="Name or role" />
+              <label class="form-label">${t('risk_ownerResponsible')}</label>
+              <input id="rModalOwner" class="form-input" value="${escHtml(risk?.owner||'')}" placeholder="${t('risk_nameRolePh')}" />
             </div>
             <div class="risk-form-row" style="margin-top:10px;">
               <div class="risk-form-field">
-                <label class="form-label">Due Date</label>
+                <label class="form-label">${t('col_dueDate')}</label>
                 <input id="rModalDue" class="form-input" type="date" value="${risk?.dueDate||''}" />
               </div>
               <div class="risk-form-field">
-                <label class="form-label">Review Date</label>
+                <label class="form-label">${t('risk_reviewDate')}</label>
                 <input id="rModalReview" class="form-input" type="date" value="${risk?.reviewDate||''}" />
               </div>
             </div>
@@ -8795,11 +9311,11 @@ async function openRiskModal(id) {
 
           ${entityTree.length ? `
           <div class="risk-form-card risk-form-full">
-            <h3 class="risk-form-section-title"><i class="ph ph-buildings"></i> Applicable Entities</h3>
+            <h3 class="risk-form-section-title"><i class="ph ph-buildings"></i> ${t('common_applicableEntities')}</h3>
             <div class="ent-tree-wrap">
               <label class="ent-tree-all-label">
                 <input type="checkbox" id="rEntitySelectAll" onchange="riskEntitySelectAll(this)">
-                <strong>Select all entities</strong>
+                <strong>${t('risk_selectAllEntities')}</strong>
               </label>
               <div class="ent-tree-divider"></div>
               <div class="ent-tree-root">${entTreeHtml}</div>
@@ -8807,7 +9323,7 @@ async function openRiskModal(id) {
           </div>` : ''}
 
           <div class="risk-form-card risk-form-full">
-            <h3 class="risk-form-section-title"><i class="ph ph-link"></i> Linked Controls & Policies</h3>
+            <h3 class="risk-form-section-title"><i class="ph ph-link"></i> ${t('risk_linkedControlsPolicies')}</h3>
             ${renderLinksBlock('risk', risk?.linkedControls||[], risk?.linkedPolicies||[])}
           </div>
 
@@ -8815,9 +9331,9 @@ async function openRiskModal(id) {
 
         <div class="risk-form-footer">
           <p id="rModalError" style="color:var(--danger-text);font-size:13px;display:none;flex:1;margin:0;"></p>
-          <button class="btn btn-secondary" onclick="renderRisk()">Cancel</button>
+          <button class="btn btn-secondary" onclick="renderRisk()">${t('ui_cancel')}</button>
           <button class="btn btn-primary btn-lg" onclick="submitRiskForm()">
-            <i class="ph ph-floppy-disk"></i> Save Risk
+            <i class="ph ph-floppy-disk"></i> ${t('risk_saveRisk')}
           </button>
         </div>
       </div>
@@ -8875,7 +9391,7 @@ function updateRiskScorePreview() {
   if (!el) return
   el.innerHTML = `
     <div class="risk-score-preview-inner">
-      <span class="risk-score-preview-label">Risk Score</span>
+      <span class="risk-score-preview-label">${t('risk_scorePreviewLabel')}</span>
       <span class="risk-score-preview-val">${p} × ${i} = <strong>${score}</strong></span>
       <span class="risk-badge ${cfg.cls}">${cfg.label}</span>
     </div>`
@@ -8886,10 +9402,10 @@ async function submitRiskForm() {
   const show = msg => { errEl.textContent = msg; errEl.style.display = '' }
 
   const title = dom('rModalTitle')?.value.trim()
-  if (!title) return show('Title is required.')
+  if (!title) return show(t('risk_titleRequiredErr'))
 
   const owner = dom('rModalOwner')?.value.trim()
-  if (!owner) return show('Owner / Responsible is required.')
+  if (!owner) return show(t('risk_ownerRequiredErr'))
 
   const applicableEntities = [...document.querySelectorAll('#riskContainer .ent-tree-cb:checked')]
     .map(cb => cb.value)
@@ -8917,7 +9433,7 @@ async function submitRiskForm() {
   const url    = editId ? `/risks/${editId}` : '/risks'
   const method = editId ? 'PUT' : 'POST'
   const res = await fetch(url, { method, headers: apiHeaders(), body: JSON.stringify(body) })
-  if (!res.ok) { const e = await res.json(); return show(e.error || 'Error saving') }
+  if (!res.ok) { const e = await res.json(); return show(e.error || t('err_saveFailed')) }
   const saved = await res.json()
   _riskEditId = null
   if (editId) await openRiskDetail(saved.id)
@@ -8945,47 +9461,47 @@ async function openTreatmentModal(riskId, tpOrId) {
     <div id="treatmentModal" class="modal" style="visibility:visible;">
       <div class="modal-content">
         <div class="modal-header">
-          <h3 class="modal-title"><i class="ph ph-list-checks"></i> ${tp ? 'Edit Measure' : 'New Measure'}</h3>
+          <h3 class="modal-title"><i class="ph ph-list-checks"></i> ${tp ? t('risk_editMeasure') : t('risk_newMeasure')}</h3>
           <button class="modal-close" onclick="document.getElementById('treatmentModal').remove()"><i class="ph ph-x"></i></button>
         </div>
         <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
           <div>
-            <label class="form-label">Title *</label>
-            <input id="tpTitle" class="form-input" value="${escHtml(tp?.title||'')}" placeholder="Measure title…" />
+            <label class="form-label">${t('col_title')} *</label>
+            <input id="tpTitle" class="form-input" value="${escHtml(tp?.title||'')}" placeholder="${t('risk_measureTitlePh')}" />
           </div>
           <div>
-            <label class="form-label">Description</label>
+            <label class="form-label">${t('ui_description')}</label>
             <textarea id="tpDesc" class="form-textarea" rows="3">${escHtml(tp?.description||'')}</textarea>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <div>
-              <label class="form-label">Responsible (Person)</label>
-              <input id="tpResp" class="form-input" value="${escHtml(tp?.responsible||'')}" placeholder="Name or role" />
+              <label class="form-label">${t('risk_responsiblePerson')}</label>
+              <input id="tpResp" class="form-input" value="${escHtml(tp?.responsible||'')}" placeholder="${t('risk_nameRolePh')}" />
             </div>
             <div>
-              <label class="form-label">Responsible Unit (OE)</label>
+              <label class="form-label">${t('asset_responsibleUnit')}</label>
               <select id="tpOrgUnit" class="select">${ouOpts}</select>
             </div>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <div>
-              <label class="form-label">Due Date</label>
+              <label class="form-label">${t('col_dueDate')}</label>
               <input id="tpDue" class="form-input" type="date" value="${tp?.dueDate||''}" />
             </div>
             <div>
-              <label class="form-label">Status</label>
+              <label class="form-label">${t('col_status')}</label>
               <select id="tpStatus" class="select">
-                <option value="open"        ${tp?.status==='open'?'selected':''}>Open</option>
-                <option value="in_progress" ${tp?.status==='in_progress'?'selected':''}>In Progress</option>
-                <option value="completed"   ${tp?.status==='completed'?'selected':''}>Completed</option>
+                <option value="open"        ${tp?.status==='open'?'selected':''}>${t('findings_statusOpen')}</option>
+                <option value="in_progress" ${tp?.status==='in_progress'?'selected':''}>${t('findings_statusInProgress')}</option>
+                <option value="completed"   ${tp?.status==='completed'?'selected':''}>${t('risk_statusCompleted')}</option>
               </select>
             </div>
           </div>
         </div>
         <div class="modal-footer">
-          <button class="btn btn-secondary" onclick="document.getElementById('treatmentModal').remove()">Cancel</button>
+          <button class="btn btn-secondary" onclick="document.getElementById('treatmentModal').remove()">${t('ui_cancel')}</button>
           <button class="btn btn-primary" onclick="submitTreatmentModal('${riskId}','${tp?.id||''}')">
-            <i class="ph ph-floppy-disk"></i> Save
+            <i class="ph ph-floppy-disk"></i> ${t('ui_save')}
           </button>
         </div>
       </div>
@@ -9033,12 +9549,12 @@ let _gdprEntities     = []
 let _gdprTomCategory  = ''
 
 const GDPR_LEGAL_BASES = [
-  { id: 'consent',              label: 'Consent (Art. 6(1)(a))' },
-  { id: 'contract',             label: 'Contract Performance (Art. 6(1)(b))' },
-  { id: 'legal_obligation',     label: 'Legal Obligation (Art. 6(1)(c))' },
-  { id: 'vital_interests',      label: 'Vital Interests (Art. 6(1)(d))' },
-  { id: 'public_task',          label: 'Public Interest (Art. 6(1)(e))' },
-  { id: 'legitimate_interest',  label: 'Legitimate Interests (Art. 6(1)(f))' },
+  { id: 'consent',              get label() { return t('gdprl_consent') } },
+  { id: 'contract',             get label() { return t('gdprl_contract') } },
+  { id: 'legal_obligation',     get label() { return t('gdprl_legalObligation') } },
+  { id: 'vital_interests',      get label() { return t('gdprl_vitalInterests') } },
+  { id: 'public_task',          get label() { return t('gdprl_publicTask') } },
+  { id: 'legitimate_interest',  get label() { return t('gdprl_legitimateInterest') } },
 ]
 let GDPR_DATA_CATS = ['name','email','phone','address','health','biometric','financial','location','other']
 let GDPR_SUBJECT_TYPES = [
@@ -9050,92 +9566,92 @@ let GDPR_SUBJECT_TYPES = [
 ]
 const GDPR_TRANSFER_MECHS = [
   { id:'', label:'—' },
-  { id:'adequacy', label:'Adequacy Decision' },
-  { id:'scc', label:'Standard Contractual Clauses (SCC)' },
-  { id:'bcr', label:'Binding Corporate Rules (BCR)' },
-  { id:'other', label:'Other Safeguards' },
+  { id:'adequacy', get label() { return t('gdprl_adequacy') } },
+  { id:'scc', get label() { return t('gdprl_scc') } },
+  { id:'bcr', get label() { return t('gdprl_bcr') } },
+  { id:'other', get label() { return t('gdprl_otherSafeguards') } },
 ]
 const GDPR_AV_STATUSES = [
-  { id:'draft',       label:'Draft' },
-  { id:'negotiation', label:'Negotiation' },
-  { id:'signed',      label:'Signed' },
-  { id:'active',      label:'Active' },
-  { id:'terminated',  label:'Terminated' },
+  { id:'draft',       get label() { return t('legl_stDraft') } },
+  { id:'negotiation', get label() { return t('gdprl_negotiation') } },
+  { id:'signed',      get label() { return t('legl_stSigned') } },
+  { id:'active',      get label() { return t('legl_stActive') } },
+  { id:'terminated',  get label() { return t('gdprl_terminated') } },
 ]
 const GDPR_VVT_STATUSES = [
-  { id:'draft',    label:'Draft' },
-  { id:'approved', label:'Approved' },
-  { id:'archived', label:'Archived' },
+  { id:'draft',    get label() { return t('legl_stDraft') } },
+  { id:'approved', get label() { return t('govl_statApproved') } },
+  { id:'archived', get label() { return t('legl_stArchived') } },
 ]
 const GDPR_DSFA_STATUSES = [
-  { id:'draft',    label:'Draft' },
-  { id:'review',   label:'Review' },
-  { id:'approved', label:'Approved' },
-  { id:'archived', label:'Archived' },
+  { id:'draft',    get label() { return t('legl_stDraft') } },
+  { id:'review',   get label() { return t('legl_stReview') } },
+  { id:'approved', get label() { return t('govl_statApproved') } },
+  { id:'archived', get label() { return t('legl_stArchived') } },
 ]
 const GDPR_INC_TYPES = [
-  { id:'unauthorized_access', label:'Unauthorized Access' },
-  { id:'loss',                label:'Data Loss' },
-  { id:'deletion',            label:'Unintentional Deletion' },
-  { id:'theft',               label:'Theft' },
-  { id:'ransomware',          label:'Ransomware' },
-  { id:'other',               label:'Other' },
+  { id:'unauthorized_access', get label() { return t('gdprl_unauthorizedAccess') } },
+  { id:'loss',                get label() { return t('gdprl_dataLoss') } },
+  { id:'deletion',            get label() { return t('gdprl_unintentionalDeletion') } },
+  { id:'theft',               get label() { return t('gdprl_theft') } },
+  { id:'ransomware',          get label() { return t('gdprl_ransomware') } },
+  { id:'other',               get label() { return t('ui_other') } },
 ]
 const GDPR_INC_STATUSES = [
-  { id:'detected',  label:'Detected' },
-  { id:'contained', label:'Contained' },
-  { id:'reported',  label:'Reported' },
-  { id:'closed',    label:'Closed' },
+  { id:'detected',  get label() { return t('gdprl_detected') } },
+  { id:'contained', get label() { return t('gdprl_contained') } },
+  { id:'reported',  get label() { return t('gdprl_reported') } },
+  { id:'closed',    get label() { return t('gdprl_closed') } },
 ]
 const GDPR_DSAR_TYPES = [
-  { id:'access',            label:'Access (Art. 15)' },
-  { id:'rectification',     label:'Rectification (Art. 16)' },
-  { id:'erasure',           label:'Erasure (Art. 17)' },
-  { id:'restriction',       label:'Restriction (Art. 18)' },
-  { id:'portability',       label:'Data Portability (Art. 20)' },
-  { id:'objection',         label:'Objection (Art. 21)' },
-  { id:'review_automated',  label:'Automated Decision Review (Art. 22)' },
+  { id:'access',            get label() { return t('gdprl_access') } },
+  { id:'rectification',     get label() { return t('gdprl_rectification') } },
+  { id:'erasure',           get label() { return t('gdprl_erasure') } },
+  { id:'restriction',       get label() { return t('gdprl_restriction') } },
+  { id:'portability',       get label() { return t('gdprl_portability') } },
+  { id:'objection',         get label() { return t('gdprl_objection') } },
+  { id:'review_automated',  get label() { return t('gdprl_reviewAutomated') } },
 ]
 const GDPR_DSAR_STATUSES = [
-  { id:'received',    label:'Received' },
-  { id:'in_progress', label:'In Progress' },
-  { id:'extended',    label:'Extended (+60 Days)' },
-  { id:'completed',   label:'Completed' },
-  { id:'refused',     label:'Refused' },
+  { id:'received',    get label() { return t('gdprl_received') } },
+  { id:'in_progress', get label() { return t('gdprl_inProgress') } },
+  { id:'extended',    get label() { return t('gdprl_extended60') } },
+  { id:'completed',   get label() { return t('govl_statCompleted') } },
+  { id:'refused',     get label() { return t('gdprl_refused') } },
 ]
 const GDPR_TOM_CATS = [
-  { id:'access',          label:'Access Control' },
-  { id:'encryption',      label:'Encryption' },
-  { id:'logging',         label:'Logging' },
-  { id:'network',         label:'Network Security' },
-  { id:'application',     label:'Application Security' },
-  { id:'backup',          label:'Backup & Recovery' },
-  { id:'organizational',  label:'Organizational' },
-  { id:'training',        label:'Training' },
-  { id:'retention',       label:'Data Retention' },
+  { id:'access',          get label() { return t('gdprl_accessControl') } },
+  { id:'encryption',      get label() { return t('gdprl_encryption') } },
+  { id:'logging',         get label() { return t('gdprl_logging') } },
+  { id:'network',         get label() { return t('gdprl_networkSecurity') } },
+  { id:'application',     get label() { return t('gdprl_appSecurity') } },
+  { id:'backup',          get label() { return t('gdprl_backupRecovery') } },
+  { id:'organizational',  get label() { return t('gdprl_organizational') } },
+  { id:'training',        get label() { return t('gdprl_training') } },
+  { id:'retention',       get label() { return t('gdprl_dataRetention') } },
 ]
 const GDPR_TOM_STATUSES = [
-  { id:'planned',     label:'Planned' },
-  { id:'in_progress', label:'In Progress' },
-  { id:'implemented', label:'Implemented' },
-  { id:'verified',    label:'Verified' },
+  { id:'planned',     get label() { return t('govl_statPlanned') } },
+  { id:'in_progress', get label() { return t('gdprl_inProgress') } },
+  { id:'implemented', get label() { return t('gdprl_tomImplemented') } },
+  { id:'verified',    get label() { return t('gdprl_tomVerified') } },
 ]
 const GDPR_RISK_LEVELS = [
-  { id:'low',      label:'Low' },
-  { id:'medium',   label:'Medium' },
-  { id:'high',     label:'High' },
-  { id:'critical', label:'Critical' },
+  { id:'low',      get label() { return t('riskl_low') } },
+  { id:'medium',   get label() { return t('riskl_medium') } },
+  { id:'high',     get label() { return t('riskl_high') } },
+  { id:'critical', get label() { return t('riskl_critical') } },
 ]
 
 const GDPR_ART28_ITEMS = [
-  { key:'instructionsOnly',     label:'Processing only on instruction (Art. 28(3)(a))' },
-  { key:'confidentiality',      label:'Confidentiality obligation (Art. 28(3)(b))' },
-  { key:'security',             label:'TOMs pursuant to Art. 32 (Art. 28(3)(c))' },
-  { key:'subProcessorApproval', label:'Sub-processor approval (Art. 28(3)(d))' },
-  { key:'assistanceRights',     label:'Assistance with data subject rights (Art. 28(3)(e))' },
-  { key:'deletionReturn',       label:'Deletion/return after contract end (Art. 28(3)(f))' },
-  { key:'auditRights',          label:'Accountability & audit rights (Art. 28(3)(h))' },
-  { key:'cooperation',          label:'Cooperation with supervisory authority (Art. 28(3)(h))' },
+  { key:'instructionsOnly',     get label() { return t('gdprl_art28a') } },
+  { key:'confidentiality',      get label() { return t('gdprl_art28b') } },
+  { key:'security',             get label() { return t('gdprl_art28c') } },
+  { key:'subProcessorApproval', get label() { return t('gdprl_art28d') } },
+  { key:'assistanceRights',     get label() { return t('gdprl_art28e') } },
+  { key:'deletionReturn',       get label() { return t('gdprl_art28f') } },
+  { key:'auditRights',          get label() { return t('gdprl_art28h1') } },
+  { key:'cooperation',          get label() { return t('gdprl_art28h2') } },
 ]
 
 function gdprCanEdit()  { return ROLE_RANK[getCurrentRole()] >= 2 }
@@ -9165,15 +9681,15 @@ async function renderGDPR() {
         </div>
       </div>
       <div class="gdpr-tab-bar">
-        <button class="gdpr-tab" data-tab="overview"   onclick="switchGdprTab('overview')"><i class="ph ph-gauge"></i> Overview</button>
-        <button class="gdpr-tab" data-tab="vvt"        onclick="switchGdprTab('vvt')"><i class="ph ph-list-bullets"></i> RoPA (Art. 30)</button>
-        <button class="gdpr-tab" data-tab="av"         onclick="switchGdprTab('av')"><i class="ph ph-handshake"></i> DPA Contracts (Art. 28)</button>
-        <button class="gdpr-tab" data-tab="dsfa"       onclick="switchGdprTab('dsfa')"><i class="ph ph-magnifying-glass"></i> DPIA (Art. 35)</button>
-        <button class="gdpr-tab" data-tab="incidents"  onclick="switchGdprTab('incidents')"><i class="ph ph-siren"></i> Data Breaches</button>
-        <button class="gdpr-tab" data-tab="dsar"       onclick="switchGdprTab('dsar')"><i class="ph ph-user-circle"></i> Data Subject Rights</button>
-        <button class="gdpr-tab" data-tab="toms"       onclick="switchGdprTab('toms')"><i class="ph ph-shield"></i> TOMs</button>
-        <button class="gdpr-tab" data-tab="deletion"   onclick="switchGdprTab('deletion')"><i class="ph ph-trash"></i> Deletion Log</button>
-        ${gdprCanOwn() ? `<button class="gdpr-tab" data-tab="dsb" onclick="switchGdprTab('dsb')"><i class="ph ph-identification-badge"></i> DPO</button>` : ''}
+        <button class="gdpr-tab" data-tab="overview"   onclick="switchGdprTab('overview')"><i class="ph ph-gauge"></i> ${t('gdprtab_overview')}</button>
+        <button class="gdpr-tab" data-tab="vvt"        onclick="switchGdprTab('vvt')"><i class="ph ph-list-bullets"></i> ${t('gdprtab_vvt')}</button>
+        <button class="gdpr-tab" data-tab="av"         onclick="switchGdprTab('av')"><i class="ph ph-handshake"></i> ${t('gdprtab_av')}</button>
+        <button class="gdpr-tab" data-tab="dsfa"       onclick="switchGdprTab('dsfa')"><i class="ph ph-magnifying-glass"></i> ${t('gdprtab_dsfa')}</button>
+        <button class="gdpr-tab" data-tab="incidents"  onclick="switchGdprTab('incidents')"><i class="ph ph-siren"></i> ${t('gdprtab_incidents')}</button>
+        <button class="gdpr-tab" data-tab="dsar"       onclick="switchGdprTab('dsar')"><i class="ph ph-user-circle"></i> ${t('gdprtab_dsar')}</button>
+        <button class="gdpr-tab" data-tab="toms"       onclick="switchGdprTab('toms')"><i class="ph ph-shield"></i> ${t('gdprtab_toms')}</button>
+        <button class="gdpr-tab" data-tab="deletion"   onclick="switchGdprTab('deletion')"><i class="ph ph-trash"></i> ${t('gdprtab_deletion')}</button>
+        ${gdprCanOwn() ? `<button class="gdpr-tab" data-tab="dsb" onclick="switchGdprTab('dsb')"><i class="ph ph-identification-badge"></i> ${t('gdprtab_dpo')}</button>` : ''}
       </div>
       <div class="gdpr-content" id="gdprTabContent"></div>
     </div>`
@@ -9207,7 +9723,7 @@ async function switchGdprTab(tab) {
   document.querySelectorAll('.gdpr-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab))
   const content = dom('gdprTabContent')
   if (!content) return
-  content.innerHTML = '<p class="report-loading">Loading…</p>'
+  content.innerHTML = `<p class="report-loading">${t('ui_loading')}</p>`
   try {
     if (tab === 'overview')  await renderGdprOverview(content)
     if (tab === 'vvt')       await renderGdprVvt(content)
@@ -9229,7 +9745,7 @@ async function switchGdprTab(tab) {
 async function renderGdprOverview(el) {
   const r = await fetch('/gdpr/dashboard' + gdprEntityQ(), { headers: apiHeaders() })
   const s = r.ok ? await r.json() : null
-  if (!s) { el.innerHTML = '<p class="gdpr-empty">Error loading dashboard.</p>'; return }
+  if (!s) { el.innerHTML = `<p class="gdpr-empty">${t('ui_errLoadDashboard')}</p>`; return }
 
   const tomPct = s.toms.total > 0 ? Math.round((s.toms.implemented / s.toms.total) * 100) : 0
   const alerts = []
@@ -9241,16 +9757,16 @@ async function renderGdprOverview(el) {
   el.innerHTML = `
     ${alerts.length ? `<div class="gdpr-alerts">${alerts.join('')}</div>` : ''}
     <div class="gdpr-kpi-grid">
-      <div class="gdpr-kpi-card"><div class="kpi-value">${s.vvt.total}</div><div class="kpi-label">RoPA Entries</div></div>
-      <div class="gdpr-kpi-card ${s.vvt.highRisk > 0 ? 'kpi-warn' : ''}"><div class="kpi-value">${s.vvt.highRisk}</div><div class="kpi-label">High-Risk RoPA</div></div>
-      <div class="gdpr-kpi-card"><div class="kpi-value">${s.av.total}</div><div class="kpi-label">DPA Contracts</div></div>
-      <div class="gdpr-kpi-card ${s.av.active < s.av.total ? 'kpi-warn' : 'kpi-ok'}"><div class="kpi-value">${s.av.active}</div><div class="kpi-label">DPA active/signed</div></div>
-      <div class="gdpr-kpi-card ${s.dsar.open > 0 ? 'kpi-warn' : 'kpi-ok'}"><div class="kpi-value">${s.dsar.open}</div><div class="kpi-label">Open DSARs</div></div>
-      <div class="gdpr-kpi-card ${s.dsar.overdue > 0 ? 'kpi-danger' : ''}"><div class="kpi-value">${s.dsar.overdue}</div><div class="kpi-label">Overdue DSARs</div></div>
-      <div class="gdpr-kpi-card ${s.incidents.open > 0 ? 'kpi-warn' : ''}"><div class="kpi-value">${s.incidents.open}</div><div class="kpi-label">Open Data Breaches</div></div>
+      <div class="gdpr-kpi-card"><div class="kpi-value">${s.vvt.total}</div><div class="kpi-label">${t('gdpr_ropaEntries')}</div></div>
+      <div class="gdpr-kpi-card ${s.vvt.highRisk > 0 ? 'kpi-warn' : ''}"><div class="kpi-value">${s.vvt.highRisk}</div><div class="kpi-label">${t('gdpr_highRiskRopa')}</div></div>
+      <div class="gdpr-kpi-card"><div class="kpi-value">${s.av.total}</div><div class="kpi-label">${t('gdpr_dpaContracts')}</div></div>
+      <div class="gdpr-kpi-card ${s.av.active < s.av.total ? 'kpi-warn' : 'kpi-ok'}"><div class="kpi-value">${s.av.active}</div><div class="kpi-label">${t('gdpr_dpaActiveSigned')}</div></div>
+      <div class="gdpr-kpi-card ${s.dsar.open > 0 ? 'kpi-warn' : 'kpi-ok'}"><div class="kpi-value">${s.dsar.open}</div><div class="kpi-label">${t('gdpr_openDsars')}</div></div>
+      <div class="gdpr-kpi-card ${s.dsar.overdue > 0 ? 'kpi-danger' : ''}"><div class="kpi-value">${s.dsar.overdue}</div><div class="kpi-label">${t('gdpr_overdueDsars')}</div></div>
+      <div class="gdpr-kpi-card ${s.incidents.open > 0 ? 'kpi-warn' : ''}"><div class="kpi-value">${s.incidents.open}</div><div class="kpi-label">${t('gdpr_openBreaches')}</div></div>
       <div class="gdpr-kpi-card ${s.incidents.missed72h > 0 ? 'kpi-danger' : ''}"><div class="kpi-value">${s.incidents.missed72h}</div><div class="kpi-label">72h Deadline Missed</div></div>
-      <div class="gdpr-kpi-card ${tomPct >= 80 ? 'kpi-ok' : tomPct >= 50 ? 'kpi-warn' : 'kpi-danger'}"><div class="kpi-value">${tomPct}%</div><div class="kpi-label">TOMs Implemented</div></div>
-      <div class="gdpr-kpi-card ${s.dsbSet ? 'kpi-ok' : 'kpi-warn'}"><div class="kpi-value">${s.dsbSet ? '✓' : '—'}</div><div class="kpi-label">DPO Appointed</div></div>
+      <div class="gdpr-kpi-card ${tomPct >= 80 ? 'kpi-ok' : tomPct >= 50 ? 'kpi-warn' : 'kpi-danger'}"><div class="kpi-value">${tomPct}%</div><div class="kpi-label">${t('gdpr_tomsImplemented')}</div></div>
+      <div class="gdpr-kpi-card ${s.dsbSet ? 'kpi-ok' : 'kpi-warn'}"><div class="kpi-value">${s.dsbSet ? '✓' : '—'}</div><div class="kpi-label">${t('gdpr_dpoAppointed')}</div></div>
     </div>`
 }
 
@@ -9262,13 +9778,13 @@ async function renderGdprVvt(el) {
 
   el.innerHTML = `
     <div class="gdpr-filter-bar">
-      ${gdprCanEdit() ? `<button class="btn btn-primary btn-sm" onclick="openVvtForm()"><i class="ph ph-plus"></i> New Entry</button>` : ''}
+      ${gdprCanEdit() ? `<button class="btn btn-primary btn-sm" onclick="openVvtForm()"><i class="ph ph-plus"></i> ${t('ui_newEntry')}</button>` : ''}
       <span class="gdpr-filter-count">${list.length} entries</span>
     </div>
-    ${list.length === 0 ? '<p class="gdpr-empty">No RoPA entries found.</p>' : `
+    ${list.length === 0 ? `<p class="gdpr-empty">${t('gdpr_noRopaFound')}</p>` : `
     <table class="gdpr-table">
       <thead><tr>
-        <th>Title</th><th>Legal Basis</th><th>Data Categories</th><th>Risk</th><th>Status</th><th>Owner</th><th style="width:80px"></th>
+        <th>${t('col_title')}</th><th>${t('gdpr_legalBasis')}</th><th>${t('gdpr_dataCategories')}</th><th>${t('ui_risk')}</th><th>${t('col_status')}</th><th>${t('ui_owner')}</th><th style="width:80px"></th>
       </tr></thead>
       <tbody>
         ${list.map(v => {
@@ -9323,55 +9839,55 @@ async function openVvtForm(id = null) {
   document.getElementById('gdprTabContent').innerHTML = `
     <div class="training-form-page">
       <div class="training-form-header">
-        <button class="btn btn-secondary btn-sm" onclick="switchGdprTab('vvt')"><i class="ph ph-arrow-left"></i> Back</button>
-        <h2>${id ? 'Edit RoPA Entry' : 'New RoPA Entry'}</h2>
+        <button class="btn btn-secondary btn-sm" onclick="switchGdprTab('vvt')"><i class="ph ph-arrow-left"></i> ${t('ui_back')}</button>
+        <h2>${id ? t('gdpr_editRopaEntry') : t('gdpr_newRopaEntry')}</h2>
       </div>
       <div class="training-form-body">
-        <div class="form-group"><label class="form-label">Name *</label>
+        <div class="form-group"><label class="form-label">${t('ui_nameRequired')}</label>
           <input id="vvtTitle" class="form-input" value="${escHtml(v.title||'')}" placeholder="e.g. Customer Management CRM"></div>
-        <div class="form-group"><label class="form-label">Purpose of Processing</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_purposeProcessing')}</label>
           <textarea id="vvtPurpose" class="form-input" rows="2">${escHtml(v.purpose||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Legal Basis</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_legalBasis')}</label>
           <select id="vvtLegal" class="select">${lbOpts}</select></div>
-        <div class="form-group"><label class="form-label">Legal Basis Note</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_legalBasisNote')}</label>
           <input id="vvtLegalNote" class="form-input" value="${escHtml(v.legalBasisNote||'')}" placeholder="e.g. Art. 6(1)(b) GDPR"></div>
-        <div class="form-group"><label class="form-label">Data Categories</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_dataCategories')}</label>
           <div>${catChecks}</div></div>
-        <div class="form-group"><label class="form-label">Data Subjects</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_dataSubjects')}</label>
           <div>${subChecks}</div></div>
-        <div class="form-group"><label class="form-label">Recipients (comma-separated)</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_recipientsCsv')}</label>
           <input id="vvtRecipients" class="form-input" value="${escHtml((v.recipients||[]).join(', '))}" placeholder="e.g. Tax advisor, HR department"></div>
         <div class="form-group">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-            <input type="checkbox" id="vvtIntlTransfer" ${v.internationalTransfer?'checked':''}> International Data Transfer
+            <input type="checkbox" id="vvtIntlTransfer" ${v.internationalTransfer?'checked':''}> ${t('gdpr_intlTransfer')}
           </label></div>
-        <div class="form-group"><label class="form-label">Transfer Mechanism</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_transferMechanism')}</label>
           <select id="vvtTransferMech" class="select">${tmOpts}</select></div>
-        <div class="form-group"><label class="form-label">Retention Period (text)</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_retentionPeriodText')}</label>
           <input id="vvtRetention" class="form-input" value="${escHtml(v.retentionPeriod||'')}" placeholder="e.g. 7 years (§ 257 HGB)"></div>
-        <div class="form-group"><label class="form-label">Retention Period (months, for alerts)</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_retentionPeriodMonths')}</label>
           <input id="vvtRetentionMonths" type="number" class="form-input" value="${v.retentionMonths||''}" placeholder="e.g. 84"></div>
-        <div class="form-group"><label class="form-label">Deletion Procedure</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_deletionProcedure')}</label>
           <textarea id="vvtDeletion" class="form-input" rows="2">${escHtml(v.deletionProcedure||'')}</textarea></div>
         <div class="form-group" style="display:flex;gap:20px">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-            <input type="checkbox" id="vvtHighRisk" ${v.isHighRisk?'checked':''}> High Risk (DPIA required)
+            <input type="checkbox" id="vvtHighRisk" ${v.isHighRisk?'checked':''}> ${t('gdpr_highRiskDpia')}
           </label>
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-            <input type="checkbox" id="vvtAutomated" ${v.automatedDecision?'checked':''}> Automated Decision
+            <input type="checkbox" id="vvtAutomated" ${v.automatedDecision?'checked':''}> ${t('gdpr_automatedDecision')}
           </label>
         </div>
-        <div class="form-group"><label class="form-label">Owner</label>
-          <input id="vvtOwner" class="form-input" value="${escHtml(v.owner||'')}" placeholder="Responsible person"></div>
-        <div class="form-group"><label class="form-label">Status</label>
+        <div class="form-group"><label class="form-label">${t('ui_owner')}</label>
+          <input id="vvtOwner" class="form-input" value="${escHtml(v.owner||'')}" placeholder="${t('ui_responsiblePersonPh')}"></div>
+        <div class="form-group"><label class="form-label">${t('col_status')}</label>
           <select id="vvtStatus" class="select">${stOpts}</select></div>
-        ${_gdprEntities.length ? `<div class="form-group"><label class="form-label">Applicable Entities</label>
+        ${_gdprEntities.length ? `<div class="form-group"><label class="form-label">${t('ui_applicableEntities')}</label>
           <div>${entityChecks}</div></div>` : ''}
         ${renderLinksBlock('vvt', v.linkedControls||[], v.linkedPolicies||[])}
       </div>
       <div class="training-form-footer">
-        <button class="btn btn-secondary" onclick="switchGdprTab('vvt')">Cancel</button>
-        <button class="btn btn-primary" onclick="saveVvt(${id ? `'${id}'` : 'null'})">Save</button>
+        <button class="btn btn-secondary" onclick="switchGdprTab('vvt')">${t('ui_cancel')}</button>
+        <button class="btn btn-primary" onclick="saveVvt(${id ? `'${id}'` : 'null'})">${t('ui_save')}</button>
       </div>
     </div>
   `
@@ -9424,13 +9940,13 @@ async function renderGdprAv(el) {
 
   el.innerHTML = `
     <div class="gdpr-filter-bar">
-      ${gdprCanOwn() ? `<button class="btn btn-primary btn-sm" onclick="openAvForm()"><i class="ph ph-plus"></i> New DPA Contract</button>` : ''}
+      ${gdprCanOwn() ? `<button class="btn btn-primary btn-sm" onclick="openAvForm()"><i class="ph ph-plus"></i> ${t('gdpr_newDpaContract')}</button>` : ''}
       <span class="gdpr-filter-count">${list.length} contracts</span>
     </div>
-    ${list.length === 0 ? '<p class="gdpr-empty">No DPA contracts found.</p>' : `
+    ${list.length === 0 ? `<p class="gdpr-empty">${t('gdpr_noDpaFound')}</p>` : `
     <table class="gdpr-table">
       <thead><tr>
-        <th>Processor</th><th>Status</th><th>Signed On</th><th>Art.28 Checklist</th><th>Valid Until</th><th style="width:80px"></th>
+        <th>${t('gdpr_processor')}</th><th>${t('col_status')}</th><th>${t('ui_signedOn')}</th><th>${t('gdpr_art28Checklist')}</th><th>${t('ui_validUntil')}</th><th style="width:80px"></th>
       </tr></thead>
       <tbody>
         ${list.map(a => {
@@ -9478,41 +9994,41 @@ async function openAvForm(id = null) {
   document.getElementById('gdprTabContent').innerHTML = `
     <div class="training-form-page">
       <div class="training-form-header">
-        <button class="btn btn-secondary btn-sm" onclick="switchGdprTab('av')"><i class="ph ph-arrow-left"></i> Back</button>
+        <button class="btn btn-secondary btn-sm" onclick="switchGdprTab('av')"><i class="ph ph-arrow-left"></i> ${t('ui_back')}</button>
         <h2>${id ? 'Edit DPA Contract' : 'New DPA Contract'}</h2>
       </div>
       <div class="training-form-body">
-        <div class="form-group"><label class="form-label">Name *</label>
+        <div class="form-group"><label class="form-label">${t('ui_nameRequired')}</label>
           <input id="avTitle" class="form-input" value="${escHtml(a.title||'')}"></div>
-        <div class="form-group"><label class="form-label">Processor Name *</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_processorNameReq')}</label>
           <input id="avProcessorName" class="form-input" value="${escHtml(a.processorName||'')}"></div>
-        <div class="form-group"><label class="form-label">Country</label>
+        <div class="form-group"><label class="form-label">${t('ui_country')}</label>
           <input id="avCountry" class="form-input" value="${escHtml(a.processorCountry||'')}" placeholder="e.g. DE, IE, US"></div>
-        <div class="form-group"><label class="form-label">Contact E-Mail</label>
+        <div class="form-group"><label class="form-label">${t('ui_contactEmail')}</label>
           <input id="avEmail" class="form-input" value="${escHtml(a.processorContactEmail||'')}"></div>
-        <div class="form-group"><label class="form-label">Processing Scope</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_processingScope')}</label>
           <textarea id="avScope" class="form-input" rows="2">${escHtml(a.processingScope||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Transfer Mechanism</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_transferMechanism')}</label>
           <select id="avTransferMech" class="select">${tmOpts}</select></div>
-        <div class="form-group"><label class="form-label">Status</label>
+        <div class="form-group"><label class="form-label">${t('col_status')}</label>
           <select id="avStatus" class="select">${stOpts}</select></div>
-        <div class="form-group"><label class="form-label">Signed On</label>
+        <div class="form-group"><label class="form-label">${t('ui_signedOn')}</label>
           <input id="avSignDate" type="date" class="form-input" value="${a.signatureDate||''}"></div>
-        <div class="form-group"><label class="form-label">Valid Until</label>
+        <div class="form-group"><label class="form-label">${t('ui_validUntil')}</label>
           <input id="avEffUntil" type="date" class="form-input" value="${a.effectiveUntil||''}"></div>
-        <div class="form-group"><label class="form-label">Art. 28 Para. 3 Checklist</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_art28Para3Checklist')}</label>
           <div class="gdpr-checklist">${checklistHtml}</div></div>
-        <div class="form-group"><label class="form-label">Notes</label>
+        <div class="form-group"><label class="form-label">${t('ui_notes')}</label>
           <textarea id="avNotes" class="form-input" rows="2">${escHtml(a.notes||'')}</textarea></div>
-        ${_gdprEntities.length ? `<div class="form-group"><label class="form-label">Applicable Entities</label>
+        ${_gdprEntities.length ? `<div class="form-group"><label class="form-label">${t('ui_applicableEntities')}</label>
           <div>${entityChecks}</div></div>` : ''}
-        <div class="form-group"><label class="form-label">Upload PDF (optional)</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_uploadPdf')}</label>
           <input type="file" id="avFile" accept=".pdf,.docx,.doc"></div>
         ${renderLinksBlock('avf', a.linkedControls||[], a.linkedPolicies||[])}
       </div>
       <div class="training-form-footer">
-        <button class="btn btn-secondary" onclick="switchGdprTab('av')">Cancel</button>
-        <button class="btn btn-primary" onclick="saveAv(${id ? `'${id}'` : 'null'})">Save</button>
+        <button class="btn btn-secondary" onclick="switchGdprTab('av')">${t('ui_cancel')}</button>
+        <button class="btn btn-primary" onclick="saveAv(${id ? `'${id}'` : 'null'})">${t('ui_save')}</button>
       </div>
     </div>
   `
@@ -9573,13 +10089,13 @@ async function renderGdprDsfa(el) {
 
   el.innerHTML = `
     <div class="gdpr-filter-bar">
-      ${gdprCanOwn() ? `<button class="btn btn-primary btn-sm" onclick="openDsfaForm()"><i class="ph ph-plus"></i> New DPIA</button>` : ''}
-      <span class="gdpr-filter-count">${list.length} DPIA(s)</span>
+      ${gdprCanOwn() ? `<button class="btn btn-primary btn-sm" onclick="openDsfaForm()"><i class="ph ph-plus"></i> ${t('gdpr_newDpia')}</button>` : ''}
+      <span class="gdpr-filter-count">${list.length} ${t('gdpr_dpiaCount')}</span>
     </div>
-    ${list.length === 0 ? '<p class="gdpr-empty">No DPIAs found.</p>' : `
+    ${list.length === 0 ? `<p class="gdpr-empty">${t('gdpr_noDpiaFound')}</p>` : `
     <table class="gdpr-table">
       <thead><tr>
-        <th>Title</th><th>RoPA Link</th><th>Residual Risk</th><th>DPO Consulted</th><th>Status</th><th style="width:80px"></th>
+        <th>${t('col_title')}</th><th>${t('gdpr_ropaLink')}</th><th>${t('gdpr_residualRisk')}</th><th>${t('gdpr_dpoConsulted')}</th><th>${t('col_status')}</th><th style="width:80px"></th>
       </tr></thead>
       <tbody>
         ${list.map(d => {
@@ -9627,52 +10143,52 @@ async function openDsfaForm(id = null) {
   document.getElementById('gdprTabContent').innerHTML = `
     <div class="training-form-page">
       <div class="training-form-header">
-        <button class="btn btn-secondary btn-sm" onclick="switchGdprTab('dsfa')"><i class="ph ph-arrow-left"></i> Back</button>
+        <button class="btn btn-secondary btn-sm" onclick="switchGdprTab('dsfa')"><i class="ph ph-arrow-left"></i> ${t('ui_back')}</button>
         <h2>${id ? 'Edit DPIA' : 'New DPIA'}</h2>
       </div>
       <div class="training-form-body">
-        <div class="form-group"><label class="form-label">Name *</label>
+        <div class="form-group"><label class="form-label">${t('ui_nameRequired')}</label>
           <input id="dsfaTitle" class="form-input" value="${escHtml(d.title||'')}"></div>
-        <div class="form-group"><label class="form-label">Linked RoPA ID</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_linkedRopaId')}</label>
           <input id="dsfaVvtId" class="form-input" value="${escHtml(d.linkedVvtId||'')}" placeholder="vvt_seed_001"></div>
-        <div class="form-group"><label class="form-label">Processing Description</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_processingDesc')}</label>
           <textarea id="dsfaDesc" class="form-input" rows="3">${escHtml(d.processingDescription||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Necessity and Proportionality Assessment</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_necessityAssessment')}</label>
           <textarea id="dsfaNecessity" class="form-input" rows="3">${escHtml(d.necessityAssessment||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Existing Controls / TOMs</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_existingControls')}</label>
           <textarea id="dsfaControls" class="form-input" rows="2">${escHtml(d.existingControls||'')}</textarea></div>
 
-        <h4 style="margin:16px 0 8px;font-size:.9rem">Identified Risks</h4>
+        <h4 style="margin:16px 0 8px;font-size:.9rem">${t('gdpr_identifiedRisks')}</h4>
         <div id="dsfaRisksContainer">${risksHtml}</div>
-        <button class="btn btn-secondary btn-sm" onclick="addDsfaRisk()" style="margin-top:6px"><i class="ph ph-plus"></i> Add Risk</button>
+        <button class="btn btn-secondary btn-sm" onclick="addDsfaRisk()" style="margin-top:6px"><i class="ph ph-plus"></i> ${t('gdpr_addRisk')}</button>
 
-        <div class="form-group" style="margin-top:16px"><label class="form-label">Residual Risk</label>
+        <div class="form-group" style="margin-top:16px"><label class="form-label">${t('gdpr_residualRisk')}</label>
           <select id="dsfaResidual" class="select">${rrOpts}</select></div>
         <div class="form-group">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-            <input type="checkbox" id="dsfaDpoConsulted" ${d.dpoConsulted?'checked':''}> DPO Consulted
+            <input type="checkbox" id="dsfaDpoConsulted" ${d.dpoConsulted?'checked':''}> ${t('gdpr_dpoConsulted')}
           </label></div>
-        <div class="form-group"><label class="form-label">DPO Opinion</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_dpoOpinion')}</label>
           <textarea id="dsfaDpoOpinion" class="form-input" rows="2">${escHtml(d.dpoOpinion||'')}</textarea></div>
         <div class="form-group">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-            <input type="checkbox" id="dsfaSaRequired" ${d.saConsultationRequired?'checked':''}> Prior consultation with supervisory authority required (Art. 36)
+            <input type="checkbox" id="dsfaSaRequired" ${d.saConsultationRequired?'checked':''}> ${t('gdpr_priorConsultRequired')}
           </label></div>
-        <div class="form-group"><label class="form-label">Decision</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_decision')}</label>
           <select id="dsfaDecision" class="select">${decOpts}</select></div>
-        <div class="form-group"><label class="form-label">Decision Justification</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_decisionJustification')}</label>
           <textarea id="dsfaDecJustify" class="form-input" rows="2">${escHtml(d.decisionJustification||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Owner</label>
+        <div class="form-group"><label class="form-label">${t('ui_owner')}</label>
           <input id="dsfaOwner" class="form-input" value="${escHtml(d.owner||'')}"></div>
-        <div class="form-group"><label class="form-label">Status</label>
+        <div class="form-group"><label class="form-label">${t('col_status')}</label>
           <select id="dsfaStatus" class="select">${stOpts}</select></div>
-        ${_gdprEntities.length ? `<div class="form-group"><label class="form-label">Applicable Entities</label>
+        ${_gdprEntities.length ? `<div class="form-group"><label class="form-label">${t('ui_applicableEntities')}</label>
           <div>${entityChecks}</div></div>` : ''}
         ${renderLinksBlock('dsfa', d.linkedControls||[], d.linkedPolicies||[])}
       </div>
       <div class="training-form-footer">
-        <button class="btn btn-secondary" onclick="switchGdprTab('dsfa')">Cancel</button>
-        <button class="btn btn-primary" onclick="saveDsfa(${id ? `'${id}'` : 'null'})">Save</button>
+        <button class="btn btn-secondary" onclick="switchGdprTab('dsfa')">${t('ui_cancel')}</button>
+        <button class="btn btn-primary" onclick="saveDsfa(${id ? `'${id}'` : 'null'})">${t('ui_save')}</button>
       </div>
     </div>
   `
@@ -9767,13 +10283,13 @@ async function renderGdprIncidents(el) {
 
   el.innerHTML = `
     <div class="gdpr-filter-bar">
-      ${gdprCanAudit() ? `<button class="btn btn-primary btn-sm" onclick="openIncidentForm()"><i class="ph ph-plus"></i> New Data Breach</button>` : ''}
+      ${gdprCanAudit() ? `<button class="btn btn-primary btn-sm" onclick="openIncidentForm()"><i class="ph ph-plus"></i> ${t('gdpr_newBreach')}</button>` : ''}
       <span class="gdpr-filter-count">${list.length} data breach(es)</span>
     </div>
-    ${list.length === 0 ? '<p class="gdpr-empty">No data breaches recorded.</p>' : `
+    ${list.length === 0 ? `<p class="gdpr-empty">${t('gdpr_noBreachesFound')}</p>` : `
     <table class="gdpr-table">
       <thead><tr>
-        <th>Title</th><th>Type</th><th>Discovered</th><th>72h Timer</th><th>Risk</th><th>SA Notified</th><th>Status</th><th style="width:80px"></th>
+        <th>${t('col_title')}</th><th>${t('col_type')}</th><th>${t('gdpr_discovered')}</th><th>72h Timer</th><th>${t('ui_risk')}</th><th>${t('gdpr_saNotified')}</th><th>${t('col_status')}</th><th style="width:80px"></th>
       </tr></thead>
       <tbody>
         ${list.map(i => {
@@ -9821,48 +10337,48 @@ async function openIncidentForm(id = null) {
   document.getElementById('gdprTabContent').innerHTML = `
     <div class="training-form-page">
       <div class="training-form-header">
-        <button class="btn btn-secondary btn-sm" onclick="switchGdprTab('incidents')"><i class="ph ph-arrow-left"></i> Back</button>
+        <button class="btn btn-secondary btn-sm" onclick="switchGdprTab('incidents')"><i class="ph ph-arrow-left"></i> ${t('ui_back')}</button>
         <h2>${id ? 'Edit Data Breach' : 'Record New Data Breach'}</h2>
       </div>
       <div class="training-form-body">
-        <div class="form-group"><label class="form-label">Name *</label>
+        <div class="form-group"><label class="form-label">${t('ui_nameRequired')}</label>
           <input id="incTitle" class="form-input" value="${escHtml(inc.title||'')}"></div>
-        <div class="form-group"><label class="form-label">Breach Type</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_breachType')}</label>
           <select id="incType" class="select">${typeOpts}</select></div>
-        <div class="form-group"><label class="form-label">Discovered On</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_discoveredOn')}</label>
           <input id="incDiscovered" type="datetime-local" class="form-input" value="${inc.discoveredAt ? inc.discoveredAt.slice(0,16) : ''}"></div>
-        <div class="form-group"><label class="form-label">Affected Data Categories</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_affectedDataCategories')}</label>
           <div>${catChecks}</div></div>
-        <div class="form-group"><label class="form-label">Estimated Number of Data Subjects Affected</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_estimatedSubjects')}</label>
           <input id="incAffected" type="number" class="form-input" value="${inc.estimatedAffected||''}"></div>
-        <div class="form-group"><label class="form-label">Risk Assessment</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_riskAssessment')}</label>
           <select id="incRiskLevel" class="select">${rlOpts}</select></div>
         <div class="form-group">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-            <input type="checkbox" id="incSaRequired" ${inc.saNotificationRequired?'checked':''}> Notification obligation to supervisory authority (Art. 33) — within 72 hours
+            <input type="checkbox" id="incSaRequired" ${inc.saNotificationRequired?'checked':''}> ${t('gdpr_saNotifyRequired72h')}
           </label></div>
-        <div class="form-group"><label class="form-label">SA Reference Number</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_saRefNumber')}</label>
           <input id="incSaRef" class="form-input" value="${escHtml(inc.saReference||'')}" placeholder="if notified"></div>
-        <div class="form-group"><label class="form-label">SA Notified On</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_saNotifiedOn')}</label>
           <input id="incSaNotified" type="datetime-local" class="form-input" value="${inc.saNotifiedAt ? inc.saNotifiedAt.slice(0,16) : ''}"></div>
         <div class="form-group">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-            <input type="checkbox" id="incDsRequired" ${inc.dsNotificationRequired?'checked':''}> Notification obligation to data subjects (Art. 34)
+            <input type="checkbox" id="incDsRequired" ${inc.dsNotificationRequired?'checked':''}> ${t('gdpr_dsNotifyRequired')}
           </label></div>
-        <div class="form-group"><label class="form-label">Containment Measures</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_containmentMeasures')}</label>
           <textarea id="incContainment" class="form-input" rows="2">${escHtml(inc.containmentMeasures||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Root Cause Analysis</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_rootCauseAnalysis')}</label>
           <textarea id="incRootCause" class="form-input" rows="2">${escHtml(inc.rootCause||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Remediation Measures</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_remediationMeasures')}</label>
           <textarea id="incRemediation" class="form-input" rows="2">${escHtml(inc.remediationMeasures||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Status</label>
+        <div class="form-group"><label class="form-label">${t('col_status')}</label>
           <select id="incStatus" class="select">${stOpts}</select></div>
-        ${_gdprEntities.length ? `<div class="form-group"><label class="form-label">Applicable Entities</label>
+        ${_gdprEntities.length ? `<div class="form-group"><label class="form-label">${t('ui_applicableEntities')}</label>
           <div>${entityChecks}</div></div>` : ''}
       </div>
       <div class="training-form-footer">
-        <button class="btn btn-secondary" onclick="switchGdprTab('incidents')">Cancel</button>
-        <button class="btn btn-primary" onclick="saveIncident(${id ? `'${id}'` : 'null'})">Save</button>
+        <button class="btn btn-secondary" onclick="switchGdprTab('incidents')">${t('ui_cancel')}</button>
+        <button class="btn btn-primary" onclick="saveIncident(${id ? `'${id}'` : 'null'})">${t('ui_save')}</button>
       </div>
     </div>
   `
@@ -9912,13 +10428,13 @@ async function renderGdprDsar(el) {
 
   el.innerHTML = `
     <div class="gdpr-filter-bar">
-      ${gdprCanEdit() ? `<button class="btn btn-primary btn-sm" onclick="openDsarForm()"><i class="ph ph-plus"></i> New Request</button>` : ''}
+      ${gdprCanEdit() ? `<button class="btn btn-primary btn-sm" onclick="openDsarForm()"><i class="ph ph-plus"></i> ${t('gdpr_newRequest')}</button>` : ''}
       <span class="gdpr-filter-count">${list.length} requests</span>
     </div>
-    ${list.length === 0 ? '<p class="gdpr-empty">No data subject requests found.</p>' : `
+    ${list.length === 0 ? `<p class="gdpr-empty">${t('gdpr_noDsarFound')}</p>` : `
     <table class="gdpr-table">
       <thead><tr>
-        <th>Type</th><th>Data Subject</th><th>Received</th><th>Deadline</th><th>Status</th><th style="width:80px"></th>
+        <th>${t('col_type')}</th><th>${t('gdpr_dataSubject')}</th><th>${t('gdpr_received')}</th><th>${t('gdpr_deadline')}</th><th>${t('col_status')}</th><th style="width:80px"></th>
       </tr></thead>
       <tbody>
         ${list.map(d => {
@@ -9961,36 +10477,36 @@ async function openDsarForm(id = null) {
   document.getElementById('gdprTabContent').innerHTML = `
     <div class="training-form-page">
       <div class="training-form-header">
-        <button class="btn btn-secondary btn-sm" onclick="switchGdprTab('dsar')"><i class="ph ph-arrow-left"></i> Back</button>
+        <button class="btn btn-secondary btn-sm" onclick="switchGdprTab('dsar')"><i class="ph ph-arrow-left"></i> ${t('ui_back')}</button>
         <h2>${id ? 'Edit DSAR' : 'New Data Subject Request'}</h2>
       </div>
       <div class="training-form-body">
-        <div class="form-group"><label class="form-label">Request Type</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_requestType')}</label>
           <select id="dsarType" class="select">${typeOpts}</select></div>
-        <div class="form-group"><label class="form-label">Data Subject Name</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_dataSubjectName')}</label>
           <input id="dsarName" class="form-input" value="${escHtml(d.dataSubjectName||'')}"></div>
-        <div class="form-group"><label class="form-label">Data Subject E-Mail</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_dataSubjectEmail')}</label>
           <input id="dsarEmail" class="form-input" value="${escHtml(d.dataSubjectEmail||'')}"></div>
-        <div class="form-group"><label class="form-label">Received On (deadline: +30 days)</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_receivedOnDeadline')}</label>
           <input id="dsarReceived" type="date" class="form-input" value="${d.receivedAt ? d.receivedAt.slice(0,10) : new Date().toISOString().slice(0,10)}"></div>
         <div class="form-group">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-            <input type="checkbox" id="dsarVerified" ${d.identityVerified?'checked':''}> Identity verified
+            <input type="checkbox" id="dsarVerified" ${d.identityVerified?'checked':''}> ${t('gdpr_identityVerified')}
           </label></div>
-        <div class="form-group"><label class="form-label">Response / Justification</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_responseJustification')}</label>
           <textarea id="dsarResponse" class="form-input" rows="3">${escHtml(d.response||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Refusal Reason (if status: Refused)</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_refusalReason')}</label>
           <input id="dsarRefusal" class="form-input" value="${escHtml(d.refusalReason||'')}"></div>
-        <div class="form-group"><label class="form-label">Handled By</label>
-          <input id="dsarHandler" class="form-input" value="${escHtml(d.handledBy||'')}" placeholder="Responsible person"></div>
-        <div class="form-group"><label class="form-label">Status</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_handledBy')}</label>
+          <input id="dsarHandler" class="form-input" value="${escHtml(d.handledBy||'')}" placeholder="${t('ui_responsiblePersonPh')}"></div>
+        <div class="form-group"><label class="form-label">${t('col_status')}</label>
           <select id="dsarStatus" class="select">${stOpts}</select></div>
-        ${_gdprEntities.length ? `<div class="form-group"><label class="form-label">Applicable Entities</label>
+        ${_gdprEntities.length ? `<div class="form-group"><label class="form-label">${t('ui_applicableEntities')}</label>
           <div>${entityChecks}</div></div>` : ''}
       </div>
       <div class="training-form-footer">
-        <button class="btn btn-secondary" onclick="switchGdprTab('dsar')">Cancel</button>
-        <button class="btn btn-primary" onclick="saveDsar(${id ? `'${id}'` : 'null'})">Save</button>
+        <button class="btn btn-secondary" onclick="switchGdprTab('dsar')">${t('ui_cancel')}</button>
+        <button class="btn btn-primary" onclick="saveDsar(${id ? `'${id}'` : 'null'})">${t('ui_save')}</button>
       </div>
     </div>
   `
@@ -10033,14 +10549,14 @@ async function renderGdprToms(el) {
 
   el.innerHTML = `
     <div class="gdpr-filter-bar">
-      ${gdprCanOwn() ? `<button class="btn btn-primary btn-sm" onclick="openTomForm()"><i class="ph ph-plus"></i> New TOM</button>` : ''}
+      ${gdprCanOwn() ? `<button class="btn btn-primary btn-sm" onclick="openTomForm()"><i class="ph ph-plus"></i> ${t('gdpr_newTom')}</button>` : ''}
       <select class="select" style="font-size:.82rem" onchange="_gdprTomCategory=this.value;switchGdprTab('toms')">${catOpts}</select>
       <span class="gdpr-filter-count">${list.length} TOMs</span>
     </div>
-    ${list.length === 0 ? '<p class="gdpr-empty">No TOMs found.</p>' : `
+    ${list.length === 0 ? `<p class="gdpr-empty">${t('gdpr_noTomsFound')}</p>` : `
     <table class="gdpr-table">
       <thead><tr>
-        <th>Title</th><th>Category</th><th>Status</th><th>Owner</th><th>Review</th><th style="width:80px"></th>
+        <th>${t('col_title')}</th><th>${t('ui_category')}</th><th>${t('col_status')}</th><th>${t('ui_owner')}</th><th>${t('ui_reviewDate')}</th><th style="width:80px"></th>
       </tr></thead>
       <tbody>
         ${list.map(t => {
@@ -10069,50 +10585,50 @@ async function openTomForm(id = null) {
     const r = await fetch(`/gdpr/toms/${id}`, { headers: apiHeaders() })
     if (r.ok) item = await r.json()
   }
-  const t = item || {}
+  const tom = item || {}
 
-  const catOpts = GDPR_TOM_CATS.map(c => `<option value="${c.id}" ${t.category === c.id ? 'selected':''}>${c.label}</option>`).join('')
-  const stOpts  = GDPR_TOM_STATUSES.map(s => `<option value="${s.id}" ${t.status === s.id ? 'selected':''}>${s.label}</option>`).join('')
-  const rlOpts  = GDPR_RISK_LEVELS.map(l => `<option value="${l.id}" ${t.riskLevel === l.id ? 'selected':''}>${l.label}</option>`).join('')
+  const catOpts = GDPR_TOM_CATS.map(c => `<option value="${c.id}" ${tom.category === c.id ? 'selected':''}>${c.label}</option>`).join('')
+  const stOpts  = GDPR_TOM_STATUSES.map(s => `<option value="${s.id}" ${tom.status === s.id ? 'selected':''}>${s.label}</option>`).join('')
+  const rlOpts  = GDPR_RISK_LEVELS.map(l => `<option value="${l.id}" ${tom.riskLevel === l.id ? 'selected':''}>${l.label}</option>`).join('')
   const entityChecks = _gdprEntities.map(e =>
     `<label style="display:inline-flex;align-items:center;gap:4px;margin-right:10px;font-size:.8rem">
-       <input type="checkbox" value="${e.id}" class="tom-entity-cb" ${(t.applicableEntities||[]).includes(e.id)?'checked':''}> ${escHtml(e.name)}
+       <input type="checkbox" value="${e.id}" class="tom-entity-cb" ${(tom.applicableEntities||[]).includes(e.id)?'checked':''}> ${escHtml(e.name)}
      </label>`).join('')
 
   document.getElementById('gdprTabContent').innerHTML = `
     <div class="training-form-page">
       <div class="training-form-header">
-        <button class="btn btn-secondary btn-sm" onclick="switchGdprTab('toms')"><i class="ph ph-arrow-left"></i> Back</button>
+        <button class="btn btn-secondary btn-sm" onclick="switchGdprTab('toms')"><i class="ph ph-arrow-left"></i> ${t('ui_back')}</button>
         <h2>${id ? 'Edit TOM' : 'New TOM'}</h2>
       </div>
       <div class="training-form-body">
-        <div class="form-group"><label class="form-label">Name *</label>
-          <input id="tomTitle" class="form-input" value="${escHtml(t.title||'')}"></div>
-        <div class="form-group"><label class="form-label">Category</label>
+        <div class="form-group"><label class="form-label">${t('ui_nameRequired')}</label>
+          <input id="tomTitle" class="form-input" value="${escHtml(tom.title||'')}"></div>
+        <div class="form-group"><label class="form-label">${t('ui_category')}</label>
           <select id="tomCategory" class="select">${catOpts}</select></div>
-        <div class="form-group"><label class="form-label">Description</label>
-          <textarea id="tomDesc" class="form-input" rows="2">${escHtml(t.description||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Implementation / Details</label>
-          <textarea id="tomImpl" class="form-input" rows="2">${escHtml(t.implementation||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Status</label>
+        <div class="form-group"><label class="form-label">${t('ui_description')}</label>
+          <textarea id="tomDesc" class="form-input" rows="2">${escHtml(tom.description||'')}</textarea></div>
+        <div class="form-group"><label class="form-label">${t('gdpr_implementationDetails')}</label>
+          <textarea id="tomImpl" class="form-input" rows="2">${escHtml(tom.implementation||'')}</textarea></div>
+        <div class="form-group"><label class="form-label">${t('col_status')}</label>
           <select id="tomStatus" class="select">${stOpts}</select></div>
-        <div class="form-group"><label class="form-label">Owner</label>
-          <input id="tomOwner" class="form-input" value="${escHtml(t.owner||'')}"></div>
-        <div class="form-group"><label class="form-label">Risk Level</label>
+        <div class="form-group"><label class="form-label">${t('ui_owner')}</label>
+          <input id="tomOwner" class="form-input" value="${escHtml(tom.owner||'')}"></div>
+        <div class="form-group"><label class="form-label">${t('ui_riskLevel')}</label>
           <select id="tomRisk" class="select">${rlOpts}</select></div>
-        <div class="form-group"><label class="form-label">Evidence / Proof</label>
-          <input id="tomEvidence" class="form-input" value="${escHtml(t.evidenceNote||'')}" placeholder="e.g. Audit report, screenshot"></div>
-        <div class="form-group"><label class="form-label">Retention Rule</label>
-          <input id="tomRetention" class="form-input" value="${escHtml(t.retentionRule||'')}" placeholder="e.g. Logs 3 years"></div>
-        <div class="form-group"><label class="form-label">Review Date</label>
-          <input id="tomReview" type="date" class="form-input" value="${t.reviewDate||''}"></div>
-        ${_gdprEntities.length ? `<div class="form-group"><label class="form-label">Applicable Entities</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_evidenceProof')}</label>
+          <input id="tomEvidence" class="form-input" value="${escHtml(tom.evidenceNote||'')}" placeholder="e.g. Audit report, screenshot"></div>
+        <div class="form-group"><label class="form-label">${t('gdpr_retentionRule')}</label>
+          <input id="tomRetention" class="form-input" value="${escHtml(tom.retentionRule||'')}" placeholder="e.g. Logs 3 years"></div>
+        <div class="form-group"><label class="form-label">${t('ui_reviewDate')}</label>
+          <input id="tomReview" type="date" class="form-input" value="${tom.reviewDate||''}"></div>
+        ${_gdprEntities.length ? `<div class="form-group"><label class="form-label">${t('ui_applicableEntities')}</label>
           <div>${entityChecks}</div></div>` : ''}
-        ${renderLinksBlock('tom', t.linkedControls||[], t.linkedPolicies||[])}
+        ${renderLinksBlock('tom', tom.linkedControls||[], tom.linkedPolicies||[])}
       </div>
       <div class="training-form-footer">
-        <button class="btn btn-secondary" onclick="switchGdprTab('toms')">Cancel</button>
-        <button class="btn btn-primary" onclick="saveTom(${id ? `'${id}'` : 'null'})">Save</button>
+        <button class="btn btn-secondary" onclick="switchGdprTab('toms')">${t('ui_cancel')}</button>
+        <button class="btn btn-primary" onclick="saveTom(${id ? `'${id}'` : 'null'})">${t('ui_save')}</button>
       </div>
     </div>
   `
@@ -10164,7 +10680,7 @@ async function renderGdprDeletion(el) {
 
   el.innerHTML = `
     <div class="gdpr-filter-bar">
-      <h3 style="margin:0"><i class="ph ph-trash"></i> Deletion Log (Art. 17 GDPR)</h3>
+      <h3 style="margin:0"><i class="ph ph-trash"></i> ${t('gdpr_deletionLogTitle')}</h3>
     </div>
 
     ${due.length > 0 ? `
@@ -10173,13 +10689,13 @@ async function renderGdprDeletion(el) {
     </div>
     <h4 style="color:var(--color-danger)">Deletion Due (${due.length})</h4>
     <table class="gdpr-table">
-      <thead><tr><th>RoPA Title</th><th>Due Since</th><th>Period (Months)</th>${canOwn ? '<th>Action</th>' : ''}</tr></thead>
+      <thead><tr><th>${t('gdpr_ropaTitle')}</th><th>${t('gdpr_dueSince')}</th><th>${t('gdpr_periodMonths')}</th>${canOwn ? `<th>${t('ui_action')}</th>` : ''}</tr></thead>
       <tbody>${due.map(v => `
         <tr>
           <td>${escHtml(v.title)}</td>
           <td style="color:var(--color-danger)">${fmtDate(v.deletionDue)}</td>
           <td>${v.retentionMonths} months</td>
-          ${canOwn ? `<td><button class="btn btn-sm btn-danger" onclick="confirmDeletion('${v.id}','${escHtml(v.title).replace(/'/g,"\\'")}')"><i class="ph ph-check"></i> Confirm Deletion</button></td>` : ''}
+          ${canOwn ? `<td><button class="btn btn-sm btn-danger" onclick="confirmDeletion('${v.id}','${escHtml(v.title).replace(/'/g,"\\'")}')"><i class="ph ph-check"></i> ${t('gdpr_confirmDeletion')}</button></td>` : ''}
         </tr>`).join('')}
       </tbody>
     </table>` : `<p class="gdpr-empty" style="color:var(--color-success)"><i class="ph ph-check-circle"></i> No deletion deadlines due.</p>`}
@@ -10187,7 +10703,7 @@ async function renderGdprDeletion(el) {
     ${upcoming.length > 0 ? `
     <h4 style="color:var(--color-warning);margin-top:1.5rem">Due Soon – next 90 days (${upcoming.length})</h4>
     <table class="gdpr-table">
-      <thead><tr><th>RoPA Title</th><th>Due On</th><th>Period (Months)</th></tr></thead>
+      <thead><tr><th>${t('gdpr_ropaTitle')}</th><th>${t('gdpr_dueOn')}</th><th>${t('gdpr_periodMonths')}</th></tr></thead>
       <tbody>${upcoming.map(v => `
         <tr>
           <td>${escHtml(v.title)}</td>
@@ -10198,9 +10714,9 @@ async function renderGdprDeletion(el) {
     </table>` : ''}
 
     <h4 style="margin-top:1.5rem">Log of Confirmed Deletions (${log.length})</h4>
-    ${log.length === 0 ? '<p class="gdpr-empty">No deletions recorded yet.</p>' : `
+    ${log.length === 0 ? `<p class="gdpr-empty">${t('gdpr_noDeletionsYet')}</p>` : `
     <table class="gdpr-table">
-      <thead><tr><th>RoPA Title</th><th>Confirmed On</th><th>By</th><th>Method</th><th>Note</th></tr></thead>
+      <thead><tr><th>${t('gdpr_ropaTitle')}</th><th>${t('gdpr_confirmedOn')}</th><th>${t('gdpr_confirmedBy')}</th><th>${t('ui_method')}</th><th>${t('ui_note')}</th></tr></thead>
       <tbody>${[...log].reverse().map(e => `
         <tr>
           <td>${escHtml(e.vvtTitle)}</td>
@@ -10236,38 +10752,38 @@ async function renderGdprDsb(el) {
 
   el.innerHTML = `
     <div class="gdpr-dsb-form">
-      <h3 style="font-size:1rem;margin-bottom:4px">Data Protection Officer (DPO)</h3>
-      <p style="font-size:.8rem;color:var(--text-subtle);margin-bottom:16px">Art. 37 GDPR – Designation of a DPO</p>
-      <div class="form-group"><label class="form-label">Type</label>
+      <h3 style="font-size:1rem;margin-bottom:4px">${t('gdpr_dpoTitle')}</h3>
+      <p style="font-size:.8rem;color:var(--text-subtle);margin-bottom:16px">${t('gdpr_art37Designation')}</p>
+      <div class="form-group"><label class="form-label">${t('col_type')}</label>
         <select id="dsbType" class="select">
-          <option value="internal" ${d.type==='internal'?'selected':''}>Internal</option>
-          <option value="external" ${d.type==='external'?'selected':''}>External</option>
+          <option value="internal" ${d.type==='internal'?'selected':''}>${t('ui_internal')}</option>
+          <option value="external" ${d.type==='external'?'selected':''}>${t('ui_external')}</option>
         </select></div>
       <div class="form-row">
-        <div class="form-group"><label class="form-label">Name</label>
+        <div class="form-group"><label class="form-label">${t('ui_name')}</label>
           <input id="dsbName" class="form-input" value="${escHtml(d.name||'')}"></div>
-        <div class="form-group"><label class="form-label">E-Mail</label>
+        <div class="form-group"><label class="form-label">${t('ui_email')}</label>
           <input id="dsbEmail" class="form-input" value="${escHtml(d.email||'')}"></div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label class="form-label">Phone</label>
+        <div class="form-group"><label class="form-label">${t('ui_phone')}</label>
           <input id="dsbPhone" class="form-input" value="${escHtml(d.phone||'')}"></div>
-        <div class="form-group"><label class="form-label">Appointed On</label>
+        <div class="form-group"><label class="form-label">${t('gdpr_appointedOn')}</label>
           <input id="dsbApptDate" type="date" class="form-input" value="${d.appointmentDate||''}"></div>
       </div>
-      <div class="form-group"><label class="form-label">Contract Until (for external DPO)</label>
+      <div class="form-group"><label class="form-label">${t('gdpr_contractUntilExternal')}</label>
         <input id="dsbContractEnd" type="date" class="form-input" value="${d.contractEnd||''}"></div>
-      <div class="form-group"><label class="form-label">Notes</label>
+      <div class="form-group"><label class="form-label">${t('ui_notes')}</label>
         <textarea id="dsbNotes" class="form-input" rows="3">${escHtml(d.notes||'')}</textarea></div>
 
       <div class="form-group">
-        <label class="form-label">Appointment Certificate (PDF/DOCX)</label>
+        <label class="form-label">${t('gdpr_appointmentCert')}</label>
         ${d.filePath ? `<div style="margin-bottom:8px"><a href="/gdpr/dsb/file" target="_blank" class="btn btn-secondary btn-sm"><i class="ph ph-file-pdf"></i> ${escHtml(d.filename || 'Open document')}</a></div>` : ''}
         <input type="file" id="dsbFile" accept=".pdf,.docx,.doc">
       </div>
 
       <div style="display:flex;gap:8px;margin-top:8px">
-        <button class="btn btn-primary" onclick="saveDsb()"><i class="ph ph-floppy-disk"></i> Save</button>
+        <button class="btn btn-primary" onclick="saveDsb()"><i class="ph ph-floppy-disk"></i> ${t('ui_save')}</button>
       </div>
       ${d.updatedAt ? `<p style="font-size:.72rem;color:var(--text-subtle);margin-top:8px">Last updated: ${new Date(d.updatedAt).toLocaleString('en-GB')}</p>` : ''}
     </div>
@@ -10327,18 +10843,18 @@ function showModal(id, innerHtml) {
 // ── Training & Schulungen ─────────────────────────────────────────
 
 const TRAINING_CAT_LABELS = {
-  security_awareness: 'Security Awareness',
-  iso27001:           'ISO 27001',
-  gdpr:               'GDPR',
-  technical:          'Technical',
-  management:         'Management',
-  other:              'Other'
+  get security_awareness() { return t('trnl_catAwareness') },
+  get iso27001()           { return t('trnl_catIso') },
+  get gdpr()               { return t('trnl_catGdpr') },
+  get technical()          { return t('trnl_catTechnical') },
+  get management()         { return t('trnl_catManagement') },
+  get other()              { return t('trnl_catOther') }
 }
 const TRAINING_STATUS_LABELS = {
-  planned:     'Planned',
-  in_progress: 'In Progress',
-  completed:   'Completed',
-  cancelled:   'Cancelled'
+  get planned()     { return t('trnl_statPlanned') },
+  get in_progress() { return t('trnl_statProgress') },
+  get completed()   { return t('trnl_statCompleted') },
+  get cancelled()   { return t('trnl_statCancelled') }
 }
 const TRAINING_STATUS_CLS = {
   planned:     'badge-draft',
@@ -10365,7 +10881,7 @@ async function renderTraining() {
   ]
   container.innerHTML = `
     <div class="training-header">
-      <h2 class="training-title"><i class="ph ph-graduation-cap"></i> Training</h2>
+      <h2 class="training-title"><i class="ph ph-graduation-cap"></i> ${t('nav_training')}</h2>
       <div class="training-tab-bar">
         ${tabs.map(t => `<button class="training-tab${t.id===_trainingTab?' active':''}" data-tab="${t.id}">
           <i class="ph ${t.icon}"></i> ${t.label}
@@ -10388,7 +10904,7 @@ async function switchTrainingTab(tab) {
   _trainingTab = tab
   const el = dom('trainingTabContent')
   if (!el) return
-  el.innerHTML = '<p style="color:var(--text-subtle);padding:24px">Loading…</p>'
+  el.innerHTML = `<p style="color:var(--text-subtle);padding:24px">${t('ui_loading')}</p>`
   try {
     if (tab === 'overview')  await renderTrainingOverview(el)
     if (tab === 'plan')      await renderTrainingPlan(el)
@@ -10412,11 +10928,11 @@ async function renderTrainingOverview(el) {
 
   el.innerHTML = `
     <div class="training-kpi-row">
-      <div class="training-kpi"><span class="training-kpi-val">${summary.total}</span><span class="training-kpi-label">Total</span></div>
-      <div class="training-kpi planned"><span class="training-kpi-val">${summary.planned}</span><span class="training-kpi-label">Planned</span></div>
-      <div class="training-kpi inprogress"><span class="training-kpi-val">${summary.inProgress}</span><span class="training-kpi-label">In Progress</span></div>
-      <div class="training-kpi completed"><span class="training-kpi-val">${summary.completed}</span><span class="training-kpi-label">Completed</span></div>
-      <div class="training-kpi overdue"><span class="training-kpi-val">${summary.overdue}</span><span class="training-kpi-label">Overdue</span></div>
+      <div class="training-kpi"><span class="training-kpi-val">${summary.total}</span><span class="training-kpi-label">${t('trn_total')}</span></div>
+      <div class="training-kpi planned"><span class="training-kpi-val">${summary.planned}</span><span class="training-kpi-label">${t('trnl_statPlanned')}</span></div>
+      <div class="training-kpi inprogress"><span class="training-kpi-val">${summary.inProgress}</span><span class="training-kpi-label">${t('trnl_statProgress')}</span></div>
+      <div class="training-kpi completed"><span class="training-kpi-val">${summary.completed}</span><span class="training-kpi-label">${t('trnl_statCompleted')}</span></div>
+      <div class="training-kpi overdue"><span class="training-kpi-val">${summary.overdue}</span><span class="training-kpi-label">${t('trn_overdue')}</span></div>
       <div class="training-kpi rate"><span class="training-kpi-val">${summary.completionRate}%</span><span class="training-kpi-label">${t('training_completionRate')}</span></div>
     </div>
     <h3 style="margin:20px 0 10px;font-size:.95rem;color:var(--text-subtle)">${t('training_overdueUpcoming')}</h3>
@@ -10430,7 +10946,7 @@ async function renderTrainingOverview(el) {
             <span class="badge ${TRAINING_STATUS_CLS[i.status]||''}">${TRAINING_STATUS_LABELS[i.status]||i.status}</span>
             <strong>${escHtml(i.title)}</strong>
             <span style="color:var(--text-subtle);font-size:.78rem">${TRAINING_CAT_LABELS[i.category]||i.category}</span>
-            <span class="training-due ${urgency}">${i.dueDate ? (i.overdue ? `${t('training_overdueSince')} ${i.dueDate}` : `Due: ${i.dueDate}`) : '—'}</span>
+            <span class="training-due ${urgency}">${i.dueDate ? (i.overdue ? `${t('training_overdueSince')} ${i.dueDate}` : `${t('trn_dueLabel')}: ${i.dueDate}`) : '—'}</span>
             <span style="color:var(--text-subtle);font-size:.78rem">${escHtml(i.assignees||'—')}</span>
           </div>`
         }).join('') || `<p style="color:var(--text-subtle)">${t('training_noUrgent')}</p>`}
@@ -10450,7 +10966,7 @@ async function renderTrainingPlan(el) {
 
   el.innerHTML = `
     <div class="training-plan-toolbar">
-      ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="openTrainingForm()"><i class="ph ph-plus"></i> New Training</button>` : ''}
+      ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="openTrainingForm()"><i class="ph ph-plus"></i> ${t('trn_newTraining')}</button>` : ''}
       <select id="trainingFilterStatus" class="select select-sm" onchange="filterTrainingPlan()">
         <option value="">${t('filter_allStatuses')}</option>
         ${Object.entries(TRAINING_STATUS_LABELS).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}
@@ -10468,11 +10984,11 @@ async function renderTrainingPlan(el) {
 function renderTrainingTable(list, isAdmin, canEdit) {
   const el = dom('trainingPlanTable')
   if (!el) return
-  if (!list.length) { el.innerHTML = '<p style="color:var(--text-subtle);padding:16px">No training records found.</p>'; return }
+  if (!list.length) { el.innerHTML = `<p style="color:var(--text-subtle);padding:16px">${t('trn_noRecords')}</p>`; return }
   el.innerHTML = `
     <table class="training-table">
       <thead><tr>
-        <th>Title</th><th>Category</th><th>Status</th><th>Due</th><th>Mandatory</th><th>Assigned To</th>${canEdit?'<th></th>':''}
+        <th>${t('col_title')}</th><th>${t('col_category')}</th><th>${t('col_status')}</th><th>${t('col_dueDate')}</th><th>${t('trn_colMandatory')}</th><th>${t('trn_colAssignedTo')}</th>${canEdit?'<th></th>':''}
       </tr></thead>
       <tbody>
         ${list.map(i => `
@@ -10524,7 +11040,7 @@ async function renderTrainingEvidence(el) {
             <span><i class="ph ph-user"></i> ${escHtml(i.instructor||'—')}</span>
             <span><i class="ph ph-users"></i> ${escHtml(i.assignees||'—')}</span>
           </div>
-          ${i.evidence ? `<div class="training-evidence-text"><i class="ph ph-note-pencil"></i> ${escHtml(i.evidence)}</div>` : '<div class="training-evidence-text" style="color:var(--text-subtle);font-style:italic">Kein Nachweis hinterlegt.</div>'}
+          ${i.evidence ? `<div class="training-evidence-text"><i class="ph ph-note-pencil"></i> ${escHtml(i.evidence)}</div>` : `<div class="training-evidence-text" style="color:var(--text-subtle);font-style:italic">${t('trn_noEvidenceText')}</div>`}
         </div>`).join('')}
   `
 }
@@ -10546,78 +11062,78 @@ async function openTrainingForm(id) {
     <div class="training-form-page">
       <div class="training-form-header">
         <button class="btn btn-secondary btn-sm" onclick="switchTrainingTab('plan')">
-          <i class="ph ph-arrow-left"></i> Back to Overview
+          <i class="ph ph-arrow-left"></i> ${t('trn_backToOverview')}
         </button>
         <h3 class="training-form-title">
           <i class="ph ph-graduation-cap"></i>
-          ${isEdit ? 'Edit Training' : 'New Training'}
+          ${isEdit ? t('trn_editTraining') : t('trn_newTraining')}
         </h3>
       </div>
       <div class="training-form-body">
         <div class="training-form-section">
           <div class="form-group">
-            <label class="form-label">Title <span class="form-required">*</span></label>
-            <input id="tmTitel" class="form-input" value="${escHtml(item?.title||'')}" placeholder="Training title">
+            <label class="form-label">${t('col_title')} <span class="form-required">*</span></label>
+            <input id="tmTitel" class="form-input" value="${escHtml(item?.title||'')}" placeholder="${t('trn_titlePh')}">
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Category</label>
+              <label class="form-label">${t('col_category')}</label>
               <select id="tmCat" class="select">
                 ${Object.entries(TRAINING_CAT_LABELS).map(([v,l])=>`<option value="${v}"${item?.category===v?' selected':''}>${l}</option>`).join('')}
               </select>
             </div>
             <div class="form-group">
-              <label class="form-label">Status</label>
+              <label class="form-label">${t('col_status')}</label>
               <select id="tmStatus" class="select">
                 ${Object.entries(TRAINING_STATUS_LABELS).map(([v,l])=>`<option value="${v}"${item?.status===v?' selected':''}>${l}</option>`).join('')}
               </select>
             </div>
           </div>
           <div class="form-group">
-            <label class="form-label">Description</label>
-            <textarea id="tmDesc" class="form-input" rows="3" placeholder="Goals and content of the training">${escHtml(item?.description||'')}</textarea>
+            <label class="form-label">${t('ui_description')}</label>
+            <textarea id="tmDesc" class="form-input" rows="3" placeholder="${t('trn_descPh')}">${escHtml(item?.description||'')}</textarea>
           </div>
         </div>
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-calendar"></i> Planning</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-calendar"></i> ${t('trn_planning')}</h4>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Due Date</label>
+              <label class="form-label">${t('col_dueDate')}</label>
               <input id="tmDue" type="date" class="form-input" value="${item?.dueDate||''}" style="color-scheme:dark">
             </div>
             <div class="form-group">
-              <label class="form-label">Completed On</label>
+              <label class="form-label">${t('trn_completedOn')}</label>
               <input id="tmDone" type="date" class="form-input" value="${item?.completedDate||''}" style="color-scheme:dark">
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Instructor / Provider</label>
-              <input id="tmInstructor" class="form-input" value="${escHtml(item?.instructor||'')}" placeholder="e.g. IT Security Team, external provider">
+              <label class="form-label">${t('trn_instructorProvider')}</label>
+              <input id="tmInstructor" class="form-input" value="${escHtml(item?.instructor||'')}" placeholder="${t('trn_instructorPh')}">
             </div>
             <div class="form-group">
-              <label class="form-label">Assigned To</label>
-              <input id="tmAssignees" class="form-input" value="${escHtml(item?.assignees||'')}" placeholder="e.g. All staff, HR department">
+              <label class="form-label">${t('trn_colAssignedTo')}</label>
+              <input id="tmAssignees" class="form-input" value="${escHtml(item?.assignees||'')}" placeholder="${t('trn_assigneesPh')}">
             </div>
           </div>
           <div class="form-group" style="display:flex;align-items:center;gap:10px;margin-top:4px">
             <input id="tmMandatory" type="checkbox" ${item?.mandatory?'checked':''} style="width:16px;height:16px">
-            <label for="tmMandatory" class="form-label" style="margin:0;cursor:pointer">Mandatory Training</label>
+            <label for="tmMandatory" class="form-label" style="margin:0;cursor:pointer">${t('trn_mandatoryTraining')}</label>
           </div>
         </div>
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-certificate"></i> Evidence</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-certificate"></i> ${t('training_tabEvidence')}</h4>
           <div class="form-group">
-            <label class="form-label">Evidence / Notes</label>
-            <textarea id="tmEvidence" class="form-input" rows="4" placeholder="Attendance list, certificates, links to documents…">${escHtml(item?.evidence||'')}</textarea>
+            <label class="form-label">${t('trn_evidenceNotes')}</label>
+            <textarea id="tmEvidence" class="form-input" rows="4" placeholder="${t('trn_evidencePh')}">${escHtml(item?.evidence||'')}</textarea>
           </div>
           ${renderLinksBlock('tm', item?.linkedControls||[], item?.linkedPolicies||[])}
         </div>
       </div>
       <div class="training-form-footer">
-        <button class="btn btn-secondary" onclick="switchTrainingTab('plan')">Cancel</button>
+        <button class="btn btn-secondary" onclick="switchTrainingTab('plan')">${t('ui_cancel')}</button>
         <button class="btn btn-primary" onclick="saveTraining('${id||''}')">
-          <i class="ph ph-floppy-disk"></i> Save
+          <i class="ph ph-floppy-disk"></i> ${t('ui_save')}
         </button>
       </div>
     </div>
@@ -10659,12 +11175,12 @@ async function deleteTraining(id) {
 
 let _legalTab = 'contracts'
 
-const LEGAL_CONTRACT_STATUS_LABELS = { draft:'Draft', review:'Review', active:'Active', expired:'Expired', terminated:'Terminated' }
-const LEGAL_NDA_STATUS_LABELS      = { draft:'Draft', signed:'Signed', expired:'Expired', terminated:'Terminated' }
-const LEGAL_POLICY_STATUS_LABELS   = { draft:'Draft', review:'Review', published:'Published', archived:'Archived' }
-const LEGAL_CONTRACT_TYPE_LABELS   = { service:'Service', supply:'Supply', nda:'NDA', framework:'Framework Agreement', other:'Other' }
-const LEGAL_NDA_TYPE_LABELS        = { bilateral:'Bilateral', unilateral_recv:'Unilateral (Receiving)', unilateral_give:'Unilateral (Giving)' }
-const LEGAL_POLICY_TYPE_LABELS     = { privacy_notice:'Privacy Notice', cookie:'Cookie Policy', consent_form:'Consent Form', employee:'Employee', internal:'Internal', other:'Other' }
+const LEGAL_CONTRACT_STATUS_LABELS = { get draft() { return t('legl_stDraft') }, get review() { return t('legl_stReview') }, get active() { return t('legl_stActive') }, get expired() { return t('legl_stExpired') }, get terminated() { return t('legl_stTerminated') } }
+const LEGAL_NDA_STATUS_LABELS      = { get draft() { return t('legl_stDraft') }, get signed() { return t('legl_stSigned') }, get expired() { return t('legl_stExpired') }, get terminated() { return t('legl_stTerminated') } }
+const LEGAL_POLICY_STATUS_LABELS   = { get draft() { return t('legl_stDraft') }, get review() { return t('legl_stReview') }, get published() { return t('legl_stPublished') }, get archived() { return t('legl_stArchived') } }
+const LEGAL_CONTRACT_TYPE_LABELS   = { get service() { return t('legl_ctService') }, get supply() { return t('legl_ctSupply') }, get nda() { return t('legl_ctNda') }, get framework() { return t('legl_ctFramework') }, get other() { return t('legl_ctOther') } }
+const LEGAL_NDA_TYPE_LABELS        = { get bilateral() { return t('legl_ndBilateral') }, get unilateral_recv() { return t('legl_ndRecv') }, get unilateral_give() { return t('legl_ndGive') } }
+const LEGAL_POLICY_TYPE_LABELS     = { get privacy_notice() { return t('legl_pyPrivacy') }, get cookie() { return t('legl_pyCookie') }, get consent_form() { return t('legl_pyConsent') }, get employee() { return t('legl_pyEmployee') }, get internal() { return t('legl_pyInternal') }, get other() { return t('legl_pyOther') } }
 
 async function renderLegal(startTab) {
   if (startTab) _legalTab = startTab
@@ -10866,7 +11382,7 @@ async function openLegalForm(type, id) {
 
   const attachSection = isEdit ? `
     <div class="legal-form-section">
-      <h4 class="legal-form-section-title"><i class="ph ph-paperclip"></i> Attachments</h4>
+      <h4 class="legal-form-section-title"><i class="ph ph-paperclip"></i> ${t('ui_attachments')}</h4>
       <div id="legalAttachList">${_renderLegalAttachList(item?.attachments||[], LEGAL_ENDPOINT[type], id)}</div>
       <div class="legal-attach-upload">
         <label class="form-label">Upload document (PDF, DOCX, XLSX, PPTX, PNG, JPG, TXT, ZIP – max. 20 MB)</label>
@@ -10886,11 +11402,11 @@ async function openLegalForm(type, id) {
       <div class="legal-form-section">
         <div class="form-row">
           <div class="form-group" style="flex:2">
-            <label class="form-label">Title <span class="form-required">*</span></label>
-            <input id="lc_title" class="form-input" value="${escHtml(item?.title||'')}" placeholder="Contract name">
+            <label class="form-label">${t('col_title')} <span class="form-required">*</span></label>
+            <input id="lc_title" class="form-input" value="${escHtml(item?.title||'')}" placeholder="${t('legal_contractName')}">
           </div>
           <div class="form-group">
-            <label class="form-label">Type</label>
+            <label class="form-label">${t('col_type')}</label>
             <select id="lc_type" class="select">
               ${Object.entries(LEGAL_CONTRACT_TYPE_LABELS).map(([v,l])=>`<option value="${v}"${item?.contractType===v?' selected':''}>${l}</option>`).join('')}
             </select>
@@ -10898,36 +11414,36 @@ async function openLegalForm(type, id) {
         </div>
         <div class="form-row">
           <div class="form-group" style="flex:2">
-            <label class="form-label">Counterparty</label>
-            <input id="lc_party" class="form-input" value="${escHtml(item?.counterparty||'')}" placeholder="Company name">
+            <label class="form-label">${t('legal_counterparty')}</label>
+            <input id="lc_party" class="form-input" value="${escHtml(item?.counterparty||'')}" placeholder="${t('legal_companyName')}">
           </div>
           <div class="form-group">
-            <label class="form-label">Status</label>
+            <label class="form-label">${t('col_status')}</label>
             <select id="lc_status" class="select">
               ${Object.entries(LEGAL_CONTRACT_STATUS_LABELS).map(([v,l])=>`<option value="${v}"${item?.status===v?' selected':''}>${l}</option>`).join('')}
             </select>
           </div>
         </div>
         <div class="form-row">
-          <div class="form-group"><label class="form-label">Start</label><input id="lc_start" type="date" class="form-input" value="${item?.startDate||''}" style="color-scheme:dark"></div>
-          <div class="form-group"><label class="form-label">End</label><input id="lc_end" type="date" class="form-input" value="${item?.endDate||''}" style="color-scheme:dark"></div>
-          <div class="form-group"><label class="form-label">Notice Period (days)</label><input id="lc_notice" type="number" class="form-input" value="${item?.noticePeriodDays||''}" placeholder="e.g. 30"></div>
-          <div class="form-group"><label class="form-label">Contract Value</label><input id="lc_value" class="form-input" value="${escHtml(item?.value||'')}" placeholder="e.g. 12,000 EUR/year"></div>
+          <div class="form-group"><label class="form-label">${t('legal_start')}</label><input id="lc_start" type="date" class="form-input" value="${item?.startDate||''}" style="color-scheme:dark"></div>
+          <div class="form-group"><label class="form-label">${t('legal_end')}</label><input id="lc_end" type="date" class="form-input" value="${item?.endDate||''}" style="color-scheme:dark"></div>
+          <div class="form-group"><label class="form-label">${t('legal_noticePeriod')}</label><input id="lc_notice" type="number" class="form-input" value="${item?.noticePeriodDays||''}" placeholder="e.g. 30"></div>
+          <div class="form-group"><label class="form-label">${t('legal_contractValue')}</label><input id="lc_value" class="form-input" value="${escHtml(item?.value||'')}" placeholder="e.g. 12,000 EUR/year"></div>
         </div>
         <div class="form-row">
           <div class="form-group" style="flex:2">
-            <label class="form-label">Owner / Responsible</label>
-            <input id="lc_owner" class="form-input" value="${escHtml(item?.owner||'')}" placeholder="Name or department">
+            <label class="form-label">${t('ui_ownerResp')}</label>
+            <input id="lc_owner" class="form-input" value="${escHtml(item?.owner||'')}" placeholder="${t('ui_ownerRespPh')}">
           </div>
           <div class="form-group" style="display:flex;align-items:center;gap:.5rem;padding-top:1.5rem">
             <input type="checkbox" id="lc_autorenew" ${item?.autoRenew?'checked':''} style="width:16px;height:16px">
-            <label for="lc_autorenew" class="form-label" style="margin:0;cursor:pointer">Auto-Renewal</label>
+            <label for="lc_autorenew" class="form-label" style="margin:0;cursor:pointer">${t('legal_autoRenewal')}</label>
           </div>
         </div>
-        <div class="form-group"><label class="form-label">Description / Subject</label>
-          <textarea id="lc_desc" class="form-input" rows="4" placeholder="Service description, subject matter of the contract…">${escHtml(item?.description||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Internal Notes</label>
-          <textarea id="lc_notes" class="form-input" rows="3" placeholder="Notes for internal use…">${escHtml(item?.notes||'')}</textarea></div>
+        <div class="form-group"><label class="form-label">${t('legal_descSubject')}</label>
+          <textarea id="lc_desc" class="form-input" rows="4" placeholder="${t('legal_serviceDescPh')}">${escHtml(item?.description||'')}</textarea></div>
+        <div class="form-group"><label class="form-label">${t('ui_internalNotes')}</label>
+          <textarea id="lc_notes" class="form-input" rows="3" placeholder="${t('legal_notesPh')}">${escHtml(item?.notes||'')}</textarea></div>
         ${renderLinksBlock('lc', item?.linkedControls||[], item?.linkedPolicies||[])}
       </div>
       ${attachSection}`
@@ -10936,17 +11452,17 @@ async function openLegalForm(type, id) {
       <div class="legal-form-section">
         <div class="form-row">
           <div class="form-group" style="flex:2">
-            <label class="form-label">Title <span class="form-required">*</span></label>
-            <input id="ln_title" class="form-input" value="${escHtml(item?.title||'')}" placeholder="NDA name">
+            <label class="form-label">${t('col_title')} <span class="form-required">*</span></label>
+            <input id="ln_title" class="form-input" value="${escHtml(item?.title||'')}" placeholder="${t('legal_ndaName')}">
           </div>
           <div class="form-group">
-            <label class="form-label">Type</label>
+            <label class="form-label">${t('col_type')}</label>
             <select id="ln_type" class="select">
               ${Object.entries(LEGAL_NDA_TYPE_LABELS).map(([v,l])=>`<option value="${v}"${item?.ndaType===v?' selected':''}>${l}</option>`).join('')}
             </select>
           </div>
           <div class="form-group">
-            <label class="form-label">Status</label>
+            <label class="form-label">${t('col_status')}</label>
             <select id="ln_status" class="select">
               ${Object.entries(LEGAL_NDA_STATUS_LABELS).map(([v,l])=>`<option value="${v}"${item?.status===v?' selected':''}>${l}</option>`).join('')}
             </select>
@@ -10954,19 +11470,19 @@ async function openLegalForm(type, id) {
         </div>
         <div class="form-row">
           <div class="form-group" style="flex:2">
-            <label class="form-label">Counterparty</label>
-            <input id="ln_party" class="form-input" value="${escHtml(item?.counterparty||'')}" placeholder="Company / person name">
+            <label class="form-label">${t('legal_counterparty')}</label>
+            <input id="ln_party" class="form-input" value="${escHtml(item?.counterparty||'')}" placeholder="${t('legal_companyPersonPh')}">
           </div>
-          <div class="form-group"><label class="form-label">Signed On</label>
+          <div class="form-group"><label class="form-label">${t('legal_signedOn')}</label>
             <input id="ln_signed" type="date" class="form-input" value="${item?.signingDate||''}" style="color-scheme:dark"></div>
-          <div class="form-group"><label class="form-label">Expires On</label>
+          <div class="form-group"><label class="form-label">${t('legal_expiresOn')}</label>
             <input id="ln_expiry" type="date" class="form-input" value="${item?.expiryDate||''}" style="color-scheme:dark"></div>
         </div>
-        <div class="form-group"><label class="form-label">Owner / Responsible</label>
-          <input id="ln_owner" class="form-input" value="${escHtml(item?.owner||'')}" placeholder="Name or department"></div>
-        <div class="form-group"><label class="form-label">Scope / Subject of Confidentiality</label>
-          <textarea id="ln_scope" class="form-input" rows="4" placeholder="Which information is covered by the NDA?">${escHtml(item?.scope||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Internal Notes</label>
+        <div class="form-group"><label class="form-label">${t('ui_ownerResp')}</label>
+          <input id="ln_owner" class="form-input" value="${escHtml(item?.owner||'')}" placeholder="${t('ui_ownerRespPh')}"></div>
+        <div class="form-group"><label class="form-label">${t('legal_scopeSubject')}</label>
+          <textarea id="ln_scope" class="form-input" rows="4" placeholder="${t('legal_ndaScopePh')}">${escHtml(item?.scope||'')}</textarea></div>
+        <div class="form-group"><label class="form-label">${t('ui_internalNotes')}</label>
           <textarea id="ln_notes" class="form-input" rows="3">${escHtml(item?.notes||'')}</textarea></div>
         ${renderLinksBlock('ln', item?.linkedControls||[], item?.linkedPolicies||[])}
       </div>
@@ -10976,17 +11492,17 @@ async function openLegalForm(type, id) {
       <div class="legal-form-section">
         <div class="form-row">
           <div class="form-group" style="flex:2">
-            <label class="form-label">Title <span class="form-required">*</span></label>
-            <input id="lp_title" class="form-input" value="${escHtml(item?.title||'')}" placeholder="Policy name">
+            <label class="form-label">${t('col_title')} <span class="form-required">*</span></label>
+            <input id="lp_title" class="form-input" value="${escHtml(item?.title||'')}" placeholder="${t('legal_policyName')}">
           </div>
           <div class="form-group">
-            <label class="form-label">Type</label>
+            <label class="form-label">${t('col_type')}</label>
             <select id="lp_type" class="select">
               ${Object.entries(LEGAL_POLICY_TYPE_LABELS).map(([v,l])=>`<option value="${v}"${item?.policyType===v?' selected':''}>${l}</option>`).join('')}
             </select>
           </div>
           <div class="form-group">
-            <label class="form-label">Status</label>
+            <label class="form-label">${t('col_status')}</label>
             <select id="lp_status" class="select">
               ${Object.entries(LEGAL_POLICY_STATUS_LABELS).map(([v,l])=>`<option value="${v}"${item?.status===v?' selected':''}>${l}</option>`).join('')}
             </select>
@@ -10994,21 +11510,21 @@ async function openLegalForm(type, id) {
         </div>
         <div class="form-row">
           <div class="form-group" style="flex:2">
-            <label class="form-label">URL (public page)</label>
+            <label class="form-label">${t('legal_publicUrl')}</label>
             <input id="lp_url" class="form-input" value="${escHtml(item?.url||'')}" placeholder="https://…">
           </div>
-          <div class="form-group"><label class="form-label">Published On</label>
+          <div class="form-group"><label class="form-label">${t('legal_publishedOn')}</label>
             <input id="lp_pub" type="date" class="form-input" value="${item?.publishedAt||''}" style="color-scheme:dark"></div>
-          <div class="form-group"><label class="form-label">Next Review</label>
+          <div class="form-group"><label class="form-label">${t('legal_nextReview')}</label>
             <input id="lp_review" type="date" class="form-input" value="${item?.nextReviewDate||''}" style="color-scheme:dark"></div>
         </div>
-        <div class="form-group"><label class="form-label">Owner / Responsible</label>
-          <input id="lp_owner" class="form-input" value="${escHtml(item?.owner||'')}" placeholder="Name or department"></div>
-        <div class="form-group"><label class="form-label">Description</label>
-          <textarea id="lp_desc" class="form-input" rows="3" placeholder="Brief description and scope">${escHtml(item?.description||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Policy Content (Markdown)</label>
+        <div class="form-group"><label class="form-label">${t('ui_ownerResp')}</label>
+          <input id="lp_owner" class="form-input" value="${escHtml(item?.owner||'')}" placeholder="${t('ui_ownerRespPh')}"></div>
+        <div class="form-group"><label class="form-label">${t('legal_descSubject')}</label>
+          <textarea id="lp_desc" class="form-input" rows="3" placeholder="${t('legal_briefDescPh')}">${escHtml(item?.description||'')}</textarea></div>
+        <div class="form-group"><label class="form-label">${t('legal_policyContent')}</label>
           <textarea id="lp_content" class="form-input" rows="8" placeholder="## Privacy Policy&#10;&#10;We process your data pursuant to Art. 6 GDPR…">${escHtml(item?.content||'')}</textarea></div>
-        <div class="form-group"><label class="form-label">Internal Notes</label>
+        <div class="form-group"><label class="form-label">${t('ui_internalNotes')}</label>
           <textarea id="lp_notes" class="form-input" rows="3">${escHtml(item?.notes||'')}</textarea></div>
         ${renderLinksBlock('lp', item?.linkedControls||[], item?.linkedPolicies||[])}
       </div>
@@ -11027,7 +11543,7 @@ async function openLegalForm(type, id) {
       </div>
       <div class="training-form-body">${formBody}</div>
       <div class="training-form-footer">
-        <button class="btn btn-secondary" onclick="switchLegalTab('${LEGAL_BACK_TAB[type]}')">Cancel</button>
+        <button class="btn btn-secondary" onclick="switchLegalTab('${LEGAL_BACK_TAB[type]}')">${t('ui_cancel')}</button>
         <button class="btn btn-primary" onclick="saveLegalItem('${type}','${id||''}')">
           <i class="ph ph-floppy-disk"></i> Save
         </button>
@@ -11167,41 +11683,65 @@ async function deleteLegalItem(resource, id) {
 
 let _assetsTab = 'list'
 
-const ASSET_TYPES_MAP = {
-  hardware_server: 'Server', hardware_workstation: 'Workstation / PC', hardware_laptop: 'Laptop / Notebook',
-  hardware_mobile: 'Mobile Device', hardware_network: 'Network Equipment', hardware_ics_ot: 'ICS/OT System',
-  hardware_building: 'Building Technology (BAS)', hardware_other: 'Hardware (Other)',
-  software_app: 'Application Software', software_os: 'Operating System', software_cloud: 'Cloud Service (IaaS/PaaS)',
-  software_saas: 'SaaS Application', software_other: 'Software (Other)',
-  data_database: 'Database', data_document: 'Document Collection', data_backup: 'Backup / Archive', data_other: 'Data (Other)',
-  service_internal: 'Internal Service', service_cloud: 'Cloud Service (External)', service_external: 'External Service Provider',
-  facility_office: 'Office Building', facility_datacenter: 'Data Centre / Server Room',
-  facility_production: 'Production Site / Plant', facility_other: 'Facility (Other)',
+// Asset-Typen (#64): seit die Typen im Admin editierbar sind, ist der Server
+// die Quelle. Beide Werte werden beim Start aus /admin/lists gefüllt; die
+// Vorgabe hier ist nur der Notnagel, falls der Abruf fehlschlägt.
+let ASSET_TYPES = []
+let ASSET_TYPES_MAP = {}
+
+/**
+ * Anzeigename eines Asset-Typs.
+ *
+ * Übersetzt wird nur, was unverändert ausgeliefert wurde: Stimmt das
+ * gespeicherte Label exakt mit dem englischen Vorgabewert des zugehörigen
+ * i18n-Schlüssels überein, gilt der Typ als unangetastet und wird übersetzt.
+ * Sobald ein Administrator ihn umbenennt — oder einen eigenen Typ anlegt —
+ * gewinnt sein Text, in der Sprache, in der er ihn eingegeben hat. Anders geht
+ * es nicht: Für selbst angelegte Einträge existiert keine Übersetzung, und
+ * eine Umbenennung stillschweigend zu überschreiben wäre schlimmer als eine
+ * englische Bezeichnung. Die Regel ist in docs/module-assets.md festgehalten.
+ */
+function assetTypeLabel(idOrType) {
+  const type = typeof idOrType === 'string'
+    ? ASSET_TYPES.find(t => t.id === idOrType)
+    : idOrType
+  if (!type) return typeof idOrType === 'string' ? idOrType : ''
+  const entry = (window.TRANSLATIONS || {})[`assetType_${type.id}`]
+  if (entry && entry.en === type.label) return t(`assetType_${type.id}`)
+  return type.label
 }
 
+/** Anzeigename einer Asset-Kategorie. Kategorien sind fest, daher immer übersetzt. */
+function assetCatLabel(catId) {
+  const entry = (window.TRANSLATIONS || {})[`assetCat_${catId}`]
+  return entry ? t(`assetCat_${catId}`) : (ASSET_CAT_LABELS[catId] || catId)
+}
+
+// Kategorien: Die Schlüssel bestimmen Reihenfolge und Gültigkeit, die Anzeige
+// läuft über assetCatLabel(). Die Werte hier sind nur noch Rückfallebene.
 const ASSET_CAT_LABELS = {
-  hardware: 'Hardware',
-  software: 'Software',
-  data:     'Data / Information',
-  service:  'Services',
-  facility: 'Facilities',
+  get hardware() { return t('assetCat_hardware') },
+  get software() { return t('assetCat_software') },
+  get data()     { return t('assetCat_data') },
+  get service()  { return t('assetCat_service') },
+  get facility() { return t('assetCat_facility') },
 }
 
 const ASSET_CLASS = {
-  public:               { label: 'Public',               color: '#4ade80' },
-  internal:             { label: 'Internal',             color: '#60a5fa' },
-  confidential:         { label: 'Confidential',         color: '#f0b429' },
-  strictly_confidential:{ label: 'Strictly Confidential', color: '#f87171' },
+  public:               { get label() { return t('assl_clPublic') },       color: '#4ade80' },
+  internal:             { get label() { return t('assl_clInternal') },     color: '#60a5fa' },
+  confidential:         { get label() { return t('assl_clConfidential') }, color: '#f0b429' },
+  strictly_confidential:{ get label() { return t('assl_clStrict') }, color: '#f87171' },
 }
 
 const ASSET_CRIT = {
-  low:      { label: 'Low',      color: '#4ade80' },
-  medium:   { label: 'Medium',   color: '#60a5fa' },
-  high:     { label: 'High',     color: '#f0b429' },
-  critical: { label: 'Critical', color: '#f87171' },
+  low:      { get label() { return t('assl_crLow') },    color: '#4ade80' },
+  medium:   { get label() { return t('assl_crMedium') }, color: '#60a5fa' },
+  high:     { get label() { return t('assl_crHigh') },   color: '#f0b429' },
+  critical: { get label() { return t('assl_crCritical') }, color: '#f87171' },
 }
 
-const ASSET_STATUS_LABELS = { active: 'Active', planned: 'Planned', decommissioned: 'Decommissioned' }
+const ASSET_STATUS_LABELS = { get active() { return t('assl_stActive') }, get planned() { return t('assl_stPlanned') }, get decommissioned() { return t('assl_stDecommissioned') } }
 
 function assetClassBadge(cls) {
   const c = ASSET_CLASS[cls] || { label: cls || '—', color: '#8C9BAB' }
@@ -11211,6 +11751,46 @@ function assetClassBadge(cls) {
 function assetCritBadge(crit) {
   const c = ASSET_CRIT[crit] || { label: crit || '—', color: '#8C9BAB' }
   return `<span class="asset-badge" style="color:${c.color};border-color:${c.color}">${c.label}</span>`
+}
+
+// ── Schutzziele (CIA + Authentizität) — Issue #29 ─────────────
+// Vererbung folgt dem BSI-Maximumprinzip: ein Asset erbt den höchsten
+// Schutzbedarf aller Assets, die von ihm abhängen.
+
+const ASSET_PROT_LEVELS = {
+  1: { color: '#4ade80', get label() { return t('assets_lvl1') } },
+  2: { color: '#60a5fa', get label() { return t('assets_lvl2') } },
+  3: { color: '#f0b429', get label() { return t('assets_lvl3') } },
+  4: { color: '#f87171', get label() { return t('assets_lvl4') } },
+}
+
+const ASSET_PROT_GOALS = [
+  { key: 'c',    letter: 'C',  i18n: 'assets_protC'    },
+  { key: 'i',    letter: 'I',  i18n: 'assets_protI'    },
+  { key: 'a',    letter: 'A',  i18n: 'assets_protA'    },
+  { key: 'auth', letter: 'Au', i18n: 'assets_protAuth' },
+]
+
+function protLevelColor(v) { return ASSET_PROT_LEVELS[v]?.color || '#8C9BAB' }
+
+/** Kompakte Schutzziel-Chips für Tabellen; geerbte Werte gestrichelt + Pfeil. */
+function assetProtChips(a, nameById) {
+  const eff = a.effectiveProtection || a.protection || {}
+  const own = a.protection || {}
+  const org = a.protectionOrigins || {}
+
+  const chips = ASSET_PROT_GOALS.map(g => {
+    const v = eff[g.key]
+    if (v === null || v === undefined) return ''    // Authentizität: nicht bewertet
+    const inherited = org[g.key] && org[g.key] !== a.id
+    const srcName   = inherited ? (nameById?.[org[g.key]] || org[g.key]) : ''
+    const title = inherited
+      ? `${t(g.i18n)}: ${ASSET_PROT_LEVELS[v].label} — ${t('assets_inheritedFrom')} ${srcName} (${t('assets_ownValue')}: ${own[g.key] ?? '—'})`
+      : `${t(g.i18n)}: ${ASSET_PROT_LEVELS[v].label}`
+    return `<span class="asset-prot-chip${inherited ? ' inherited' : ''}" style="color:${protLevelColor(v)}" title="${escHtml(title)}">${g.letter}${v}${inherited ? '<i class="ph ph-arrow-fat-line-up"></i>' : ''}</span>`
+  }).filter(Boolean).join('')
+
+  return chips ? `<span class="asset-prot-chips">${chips}</span>` : '<span class="asset-prot-none">—</span>'
 }
 
 async function renderAssets() {
@@ -11225,11 +11805,12 @@ async function renderAssets() {
     { id: 'list',           get label() { return t('assets_tabAll') },     icon: 'ph-list' },
     { id: 'by-category',    get label() { return t('assets_tabByCat') },   icon: 'ph-squares-four' },
     { id: 'by-class',       get label() { return t('assets_tabByClass') }, icon: 'ph-shield-check' },
+    { id: 'dependencies',   get label() { return t('assets_tabDeps') },    icon: 'ph-graph' },
   ]
 
   container.innerHTML = `
     <div class="training-header">
-      <h2 class="training-title"><i class="ph ph-buildings"></i> Asset Management</h2>
+      <h2 class="training-title"><i class="ph ph-buildings"></i> ${t('nav_assets')}</h2>
       <div class="training-tab-bar">
         ${tabs.map(t => `<button class="training-tab${t.id===_assetsTab?' active':''}" data-tab="${t.id}">
           <i class="ph ${t.icon}"></i> ${t.label}
@@ -11252,11 +11833,12 @@ async function switchAssetsTab(tab) {
   _assetsTab = tab
   const el = dom('assetsTabContent')
   if (!el) return
-  el.innerHTML = '<p style="color:var(--text-subtle);padding:24px">Loading…</p>'
+  el.innerHTML = `<p style="color:var(--text-subtle);padding:24px">${t('ui_loading')}</p>`
   try {
-    if (tab === 'list')        await renderAssetsList(el)
-    if (tab === 'by-category') await renderAssetsByCategory(el)
-    if (tab === 'by-class')    await renderAssetsByClass(el)
+    if (tab === 'list')         await renderAssetsList(el)
+    if (tab === 'by-category')  await renderAssetsByCategory(el)
+    if (tab === 'by-class')     await renderAssetsByClass(el)
+    if (tab === 'dependencies') await renderAssetsGraph(el)
   } catch(e) {
     el.innerHTML = `<p style="color:var(--danger-text);padding:24px"><i class="ph ph-warning"></i> Error: ${e.message}</p>`
   }
@@ -11278,32 +11860,47 @@ async function renderAssetsList(el) {
   entities.forEach(e => { entMap[e.id] = e.name })
 
   let list = Array.isArray(rawList) ? rawList : []
+  _cacheAssetNames(list)
 
   el.innerHTML = `
     <div class="asset-filter-bar">
       ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="openAssetForm()"><i class="ph ph-plus"></i> ${t('assets_new')}</button>` : ''}
-      <select id="assetFilterCat" onchange="_filterAssets()" title="Category">
+      <select id="assetFilterCat" onchange="_filterAssets()" title="${t('ui_category')}">
         <option value="">${t('filter_allCats')}</option>
-        ${Object.entries(ASSET_CAT_LABELS).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}
+        ${Object.keys(ASSET_CAT_LABELS).map(v=>`<option value="${v}">${escHtml(assetCatLabel(v))}</option>`).join('')}
       </select>
-      <select id="assetFilterClass" onchange="_filterAssets()" title="Classification">
+      <select id="assetFilterClass" onchange="_filterAssets()" title="${t('assets_classification')}">
         <option value="">${t('assets_allClass')}</option>
         ${Object.entries(ASSET_CLASS).map(([v,c])=>`<option value="${v}">${c.label}</option>`).join('')}
       </select>
-      <select id="assetFilterCrit" onchange="_filterAssets()" title="Criticality">
+      <select id="assetFilterCrit" onchange="_filterAssets()" title="${t('assets_criticality')}">
         <option value="">${t('assets_allCrit')}</option>
         ${Object.entries(ASSET_CRIT).map(([v,c])=>`<option value="${v}">${c.label}</option>`).join('')}
       </select>
-      <select id="assetFilterStatus" onchange="_filterAssets()" title="Status">
+      <select id="assetFilterStatus" onchange="_filterAssets()" title="${t('col_status')}">
         <option value="">${t('filter_allStatuses')}</option>
         ${Object.entries(ASSET_STATUS_LABELS).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}
       </select>
-      <input id="assetSearch" placeholder="Search…" oninput="_filterAssets()" style="flex:1;min-width:140px">
+      <select id="assetFilterProtGoal" onchange="_filterAssets()" title="${escHtml(t('assets_protection'))}">
+        ${ASSET_PROT_GOALS.map(g=>`<option value="${g.key}">${escHtml(t(g.i18n))}</option>`).join('')}
+      </select>
+      <select id="assetFilterProtMin" onchange="_filterAssets()" title="${escHtml(t('assets_effective'))}">
+        <option value="">${escHtml(t('assets_lvlNone'))}</option>
+        ${[1,2,3,4].map(v=>`<option value="${v}">≥ ${v}</option>`).join('')}
+      </select>
+      <input id="assetSearch" placeholder="${t('ui_searchPh')}" oninput="_filterAssets()" style="flex:1;min-width:140px">
     </div>
     <div id="assetsTableWrap"></div>
   `
 
   _renderAssetsTable(list, canEdit, isAdmin, entMap)
+}
+
+// Namen aller je geladenen Assets, damit Vererbungsquellen benannt werden können
+// (die Quelle kann durch einen aktiven Filter aus der Liste gefallen sein).
+const _assetNames = {}
+function _cacheAssetNames(list) {
+  for (const a of (list || [])) { if (a && a.id) _assetNames[a.id] = a.name || a.id }
 }
 
 function _renderAssetsTable(list, canEdit, isAdmin, entMap) {
@@ -11314,15 +11911,16 @@ function _renderAssetsTable(list, canEdit, isAdmin, entMap) {
   el.innerHTML = `
     <table class="asset-table">
       <thead><tr>
-        <th>Name</th><th>Type</th><th>Classification</th><th>Criticality</th><th>Owner</th><th>Status</th><th>EoL</th>${canEdit?'<th></th>':''}
+        <th>${t('ui_name')}</th><th>${t('col_type')}</th><th title="${escHtml(t('assets_inheritHint'))}">${escHtml(t('assets_protection'))}</th><th>${t('assets_classification')}</th><th>${t('assets_criticality')}</th><th>${t('ui_owner')}</th><th>${t('col_status')}</th><th>EoL</th>${canEdit?'<th></th>':''}
       </tr></thead>
       <tbody>
         ${list.map(a => {
           const eolDays = a.endOfLifeDate ? Math.ceil((new Date(a.endOfLifeDate) - now) / 86400000) : null
           const eolStr  = a.endOfLifeDate ? (eolDays < 0 ? `<span style="color:#f87171">Expired</span>` : eolDays <= 90 ? `<span style="color:#f0b429">${a.endOfLifeDate}</span>` : a.endOfLifeDate) : '—'
           return `<tr>
-            <td><strong>${escHtml(a.name)}</strong><br><span style="font-size:.75rem;color:var(--text-subtle)">${escHtml(ASSET_CAT_LABELS[a.category]||a.category)}</span></td>
-            <td style="font-size:.78rem;color:var(--text-subtle)">${escHtml(ASSET_TYPES_MAP[a.type]||a.type||'—')}</td>
+            <td><strong>${escHtml(a.name)}</strong><br><span style="font-size:.75rem;color:var(--text-subtle)">${escHtml(assetCatLabel(a.category))}</span></td>
+            <td style="font-size:.78rem;color:var(--text-subtle)">${escHtml(a.type ? assetTypeLabel(a.type) : '—')}</td>
+            <td>${assetProtChips(a, _assetNames)}</td>
             <td>${assetClassBadge(a.classification)}</td>
             <td>${assetCritBadge(a.criticality)}</td>
             <td style="font-size:.78rem">${escHtml(a.owner||'—')}</td>
@@ -11345,18 +11943,23 @@ async function _filterAssets() {
   const crit   = dom('assetFilterCrit')?.value   || ''
   const status = dom('assetFilterStatus')?.value || ''
   const search = (dom('assetSearch')?.value || '').toLowerCase()
+  const protGoal = dom('assetFilterProtGoal')?.value || 'c'
+  const protMin  = dom('assetFilterProtMin')?.value  || ''
 
   const params = new URLSearchParams()
   if (cat)    params.set('category', cat)
   if (cls)    params.set('classification', cls)
   if (crit)   params.set('criticality', crit)
   if (status) params.set('status', status)
+  // Filter auf den effektiven (vererbten) Schutzbedarf
+  if (protMin) params.set({ c: 'minC', i: 'minI', a: 'minA', auth: 'minAuth' }[protGoal] || 'minC', protMin)
 
   const [listRes, entRes] = await Promise.all([
     fetch(`/assets?${params}`, { headers: apiHeaders() }),
     fetch('/entities', { headers: apiHeaders() }),
   ])
   let list = listRes.ok ? await listRes.json() : []
+  _cacheAssetNames(list)
   const entities = entRes.ok ? (await entRes.json()) : []
   const entMap = {}
   entities.forEach(e => { entMap[e.id] = e.name })
@@ -11378,7 +11981,8 @@ async function renderAssetsByCategory(el) {
   const list = Array.isArray(raw) ? raw : []
 
   const grouped = {}
-  for (const [catKey, catLabel] of Object.entries(ASSET_CAT_LABELS)) {
+  for (const catKey of Object.keys(ASSET_CAT_LABELS)) {
+    const catLabel = assetCatLabel(catKey)
     grouped[catKey] = { label: catLabel, items: list.filter(a => a.category === catKey) }
   }
 
@@ -11390,13 +11994,13 @@ async function renderAssetsByCategory(el) {
         <span class="asset-badge" style="color:#60a5fa;border-color:#60a5fa">${g.items.length}</span>
       </div>
       ${g.items.length === 0
-        ? '<p style="color:var(--text-subtle);font-size:.82rem;padding:4px 0">No assets in this category.</p>'
+        ? `<p style="color:var(--text-subtle);font-size:.82rem;padding:4px 0">${t('assets_noneInCategory')}</p>`
         : `<table class="asset-table">
-            <thead><tr><th>Name</th><th>Type</th><th>Classification</th><th>Criticality</th><th>Status</th></tr></thead>
+            <thead><tr><th>${t('ui_name')}</th><th>${t('col_type')}</th><th>${t('assets_classification')}</th><th>${t('assets_criticality')}</th><th>${t('col_status')}</th></tr></thead>
             <tbody>
               ${g.items.map(a => `<tr>
                 <td><strong>${escHtml(a.name)}</strong></td>
-                <td style="font-size:.78rem;color:var(--text-subtle)">${escHtml(ASSET_TYPES_MAP[a.type]||a.type||'—')}</td>
+                <td style="font-size:.78rem;color:var(--text-subtle)">${escHtml(a.type ? assetTypeLabel(a.type) : '—')}</td>
                 <td>${assetClassBadge(a.classification)}</td>
                 <td>${assetCritBadge(a.criticality)}</td>
                 <td style="font-size:.78rem">${escHtml(ASSET_STATUS_LABELS[a.status]||a.status)}</td>
@@ -11427,11 +12031,11 @@ async function renderAssetsByClass(el) {
       `).join('')}
       <div class="asset-summary-card">
         <div class="assc-value" style="color:#f87171">${summary.criticalUnclassified || 0}</div>
-        <div class="assc-label">Critical unclassified</div>
+        <div class="assc-label">${t('assets_critUnclassified')}</div>
       </div>
       <div class="asset-summary-card">
         <div class="assc-value" style="color:#f0b429">${summary.endOfLifeSoon || 0}</div>
-        <div class="assc-label">EoL in 90 days</div>
+        <div class="assc-label">${t('assets_eol90d')}</div>
       </div>
     </div>
   `
@@ -11448,13 +12052,13 @@ async function renderAssetsByClass(el) {
         <span style="color:var(--text-subtle);font-size:.82rem">${g.items.length} Asset(s)</span>
       </div>
       ${g.items.length === 0
-        ? '<p style="color:var(--text-subtle);font-size:.82rem;padding:4px 0">No assets.</p>'
+        ? `<p style="color:var(--text-subtle);font-size:.82rem;padding:4px 0">${t('assets_none')}</p>`
         : `<table class="asset-table">
-            <thead><tr><th>Name</th><th>Category</th><th>Criticality</th><th>Owner</th><th>Status</th></tr></thead>
+            <thead><tr><th>${t('ui_name')}</th><th>${t('ui_category')}</th><th>${t('assets_criticality')}</th><th>${t('ui_owner')}</th><th>${t('col_status')}</th></tr></thead>
             <tbody>
               ${g.items.map(a => `<tr>
                 <td><strong>${escHtml(a.name)}</strong></td>
-                <td style="font-size:.78rem;color:var(--text-subtle)">${escHtml(ASSET_CAT_LABELS[a.category]||a.category)}</td>
+                <td style="font-size:.78rem;color:var(--text-subtle)">${escHtml(assetCatLabel(a.category))}</td>
                 <td>${assetCritBadge(a.criticality)}</td>
                 <td style="font-size:.78rem">${escHtml(a.owner||'—')}</td>
                 <td style="font-size:.78rem">${escHtml(ASSET_STATUS_LABELS[a.status]||a.status)}</td>
@@ -11465,6 +12069,143 @@ async function renderAssetsByClass(el) {
   `).join('')
 
   el.innerHTML = kpiHtml + tableHtml
+}
+
+// Im Formular ausgewählte Abhängigkeiten (IDs)
+let _assetFormDeps = new Set()
+
+// Klassifizierung (Altfeld) und Vertraulichkeit sind dasselbe Merkmal in zwei
+// Skalen — im Formular werden beide Felder gekoppelt, damit sie nicht auseinanderlaufen.
+const ASSET_CLASS_TO_LEVEL = { public: 1, internal: 2, confidential: 3, strictly_confidential: 4 }
+const ASSET_LEVEL_TO_CLASS = { 1: 'public', 2: 'internal', 3: 'confidential', 4: 'strictly_confidential' }
+
+function _syncAssetConfidentiality(source) {
+  const clsEl = dom('asClass')
+  const cEl   = dom('asProt_c')
+  if (!clsEl || !cEl) return
+  if (source === 'class') cEl.value   = String(ASSET_CLASS_TO_LEVEL[clsEl.value] || 2)
+  else                    clsEl.value = ASSET_LEVEL_TO_CLASS[Number(cEl.value)] || 'internal'
+}
+
+/** Eingabefelder für die vier Schutzziele inkl. Hinweis auf geerbte Werte. */
+function _assetProtFields(item) {
+  const own = item?.protection          || {}
+  const eff = item?.effectiveProtection || {}
+  const org = item?.protectionOrigins   || {}
+  const src = item?.protectionSources   || {}
+  const defaults = { c: 2, i: 2, a: 2, auth: null }
+
+  // #64 Teil 2: Gibt der Typ Schutzziele vor und ist die Vererbung nicht
+  // gebrochen, sind die Felder gesperrt — sonst schriebe ein Speichern den
+  // Typwert als Eigenwert fest und der Bezug ginge still verloren.
+  const typeProt = ASSET_TYPES.find(at => at.id === item?.type)?.protection || null
+  const overridden = !!item?.protectionOverride
+  const lockedByType = !!typeProt && !overridden
+
+  return ASSET_PROT_GOALS.map(g => {
+    const optional = g.key === 'auth'
+    const cur = own[g.key] !== undefined ? own[g.key] : defaults[g.key]
+
+    const opts = (optional ? `<option value=""${cur == null ? ' selected' : ''}>${escHtml(t('assets_lvlNone'))}</option>` : '')
+      + [1, 2, 3, 4].map(v =>
+          `<option value="${v}"${cur === v ? ' selected' : ''}>${escHtml(ASSET_PROT_LEVELS[v].label)}</option>`
+        ).join('')
+
+    const from = (item && org[g.key] && org[g.key] !== item.id) ? org[g.key] : null
+    let hint = ''
+    if (from) {
+      // Ein anderes Asset hebt den Wert an — Maximumprinzip, gewinnt immer.
+      hint = `<span class="apf-inherit"><i class="ph ph-arrow-fat-line-up"></i> ${escHtml(t('assets_effective'))}:
+        <strong style="color:${protLevelColor(eff[g.key])}">${eff[g.key]}</strong>
+        — ${escHtml(t('assets_inheritedFrom'))} ${escHtml(_assetNames[from] || from)}</span>`
+    } else if (src[g.key] === 'type') {
+      hint = `<span class="apf-inherit apf-from-type"><i class="ph ph-tag"></i> ${escHtml(t('at_fromType'))}</span>`
+    } else if (optional) {
+      hint = `<span class="apf-inherit">${escHtml(t('assets_protAuthHint'))}</span>`
+    }
+
+    return `<div class="asset-prot-field">
+      <div class="apf-head">
+        <span class="apf-label">${escHtml(t(g.i18n))}</span>
+        <span class="apf-letter">${g.letter}</span>
+      </div>
+      <select id="asProt_${g.key}" class="select"${lockedByType ? ' disabled' : ''}${g.key === 'c' ? ' onchange="_syncAssetConfidentiality(\'level\')"' : ''}>${opts}</select>
+      ${hint}
+    </div>`
+  }).join('')
+}
+
+/** Schalter, der die Schutzziel-Vorgabe des Typs für dieses Asset aufhebt. */
+function _assetProtOverrideToggle(item) {
+  const typeProt = ASSET_TYPES.find(at => at.id === item?.type)?.protection || null
+  if (!typeProt) return ''      // ohne Typvorgabe gibt es nichts zu übersteuern
+  const on = !!item?.protectionOverride
+  return `<label class="asset-prot-override">
+    <input type="checkbox" id="asProtOverride"${on ? ' checked' : ''} onchange="_toggleAssetProtOverride(this.checked)">
+    <span>${escHtml(t('at_override'))}</span>
+    <small>${escHtml(t('at_overrideHint'))}</small>
+  </label>`
+}
+
+/** Sperrt bzw. entsperrt die vier Stufenfelder ohne Neuladen des Formulars. */
+function _toggleAssetProtOverride(on) {
+  ASSET_PROT_GOALS.forEach(g => {
+    const el = dom(`asProt_${g.key}`)
+    if (el) el.disabled = !on
+  })
+}
+
+/** Checkbox-Liste aller anderen Assets als Abhängigkeits-Auswahl. */
+function _assetDepPicker(list) {
+  if (!list.length) {
+    return `<div class="asset-dep-picker"><div class="asset-dep-empty">${escHtml(t('assets_noDeps'))}</div></div>`
+  }
+  const items = list
+    .slice()
+    .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+    .map(a => `<label class="asset-dep-item" data-name="${escHtml((a.name || '').toLowerCase())}">
+        <input type="checkbox" value="${a.id}"${_assetFormDeps.has(a.id) ? ' checked' : ''} onchange="_toggleAssetDep('${a.id}')">
+        <span>${escHtml(a.name || a.id)}</span>
+        <span class="adi-meta">${escHtml(a.category ? assetCatLabel(a.category) : '')}</span>
+      </label>`).join('')
+
+  return `<div class="asset-dep-picker">
+    <input id="asDepSearch" class="asset-dep-search" placeholder="${t('ui_searchPh')}" oninput="_filterAssetDepList()">
+    <div id="asDepList" class="asset-dep-list">${items}</div>
+  </div>`
+}
+
+function _toggleAssetDep(assetId) {
+  if (_assetFormDeps.has(assetId)) _assetFormDeps.delete(assetId)
+  else _assetFormDeps.add(assetId)
+  _renderAssetDepTags()
+}
+
+function _removeAssetDep(assetId) {
+  _assetFormDeps.delete(assetId)
+  const cb = document.querySelector(`#asDepList input[value="${assetId}"]`)
+  if (cb) cb.checked = false
+  _renderAssetDepTags()
+}
+
+function _renderAssetDepTags() {
+  const el = dom('asDepTags')
+  if (!el) return
+  if (!_assetFormDeps.size) {
+    el.innerHTML = `<span class="asset-prot-none">${escHtml(t('assets_noDeps'))}</span>`
+    return
+  }
+  el.innerHTML = [..._assetFormDeps].map(depId => `<span class="asset-dep-tag">
+      ${escHtml(_assetNames[depId] || depId)}
+      <button type="button" title="Remove" onclick="_removeAssetDep('${depId}')">&times;</button>
+    </span>`).join('')
+}
+
+function _filterAssetDepList() {
+  const q = (dom('asDepSearch')?.value || '').toLowerCase()
+  document.querySelectorAll('#asDepList .asset-dep-item').forEach(row => {
+    row.style.display = !q || (row.dataset.name || '').includes(q) ? '' : 'none'
+  })
 }
 
 async function openAssetForm(id) {
@@ -11481,18 +12222,40 @@ async function openAssetForm(id) {
     if (er.ok) entities = await er.json()
   } catch {}
 
+  // Kandidaten für Abhängigkeiten: alle Assets außer diesem selbst
+  let allAssets = []
+  try {
+    const ar = await fetch('/assets', { headers: apiHeaders() })
+    if (ar.ok) allAssets = (await ar.json()).filter(a => a.id !== id)
+  } catch {}
+  _cacheAssetNames(allAssets)
+  _assetFormDeps = new Set(item?.dependsOn || [])
+
   const el = dom('assetsTabContent')
   if (!el) return
 
   document.querySelectorAll('.training-tab').forEach(b => b.classList.remove('active'))
 
-  const catOptions = Object.entries(ASSET_CAT_LABELS).map(([v,l]) =>
+  const catOptions = Object.keys(ASSET_CAT_LABELS).map(v => [v, assetCatLabel(v)]).map(([v,l]) =>
     `<option value="${v}"${item?.category===v?' selected':''}>${l}</option>`
   ).join('')
 
-  const typeOptions = Object.entries(ASSET_TYPES_MAP).map(([v,l]) =>
-    `<option value="${v}"${item?.type===v?' selected':''}>${l}</option>`
-  ).join('')
+  // Nach Kategorie gruppiert — die Zuordnung liefert der Server mit dem Typ.
+  // Ein Typ, den es nicht mehr gibt (Bestandsdaten), bekommt eine eigene
+  // Gruppe, damit er beim Bearbeiten nicht stillschweigend verschwindet.
+  const typeOptions = (() => {
+    const groups = Object.keys(ASSET_CAT_LABELS).map(catId => [catId, assetCatLabel(catId)]).map(([catId, catLabel]) => {
+      const opts = ASSET_TYPES.filter(t => t.category === catId)
+        .map(at => `<option value="${escHtml(at.id)}"${item?.type === at.id ? ' selected' : ''}>${escHtml(assetTypeLabel(at))}</option>`)
+        .join('')
+      return opts ? `<optgroup label="${escHtml(catLabel)}">${opts}</optgroup>` : ''
+    }).join('')
+    const known = new Set(ASSET_TYPES.map(t => t.id))
+    const orphan = item?.type && !known.has(item.type)
+      ? `<optgroup label="${escHtml(t('assets_unknownType'))}"><option value="${escHtml(item.type)}" selected>${escHtml(item.type)}</option></optgroup>`
+      : ''
+    return groups + orphan
+  })()
 
   const classOptions = Object.entries(ASSET_CLASS).map(([v,c]) =>
     `<option value="${v}"${item?.classification===v?' selected':''}>${c.label}</option>`
@@ -11506,7 +12269,7 @@ async function openAssetForm(id) {
     `<option value="${v}"${item?.status===v?' selected':''}>${l}</option>`
   ).join('')
 
-  const entityOptions = `<option value="">— No entity —</option>` +
+  const entityOptions = `<option value="">${t('ui_noEntity')}</option>` +
     entities.map(e => `<option value="${e.id}"${item?.entityId===e.id?' selected':''}>${escHtml(e.name)}</option>`).join('')
 
   const ouOptsAsset = await getOrgUnitOptions(item?.orgUnitId || '')
@@ -11515,143 +12278,163 @@ async function openAssetForm(id) {
     <div class="training-form-page">
       <div class="training-form-header">
         <button class="btn btn-secondary btn-sm" onclick="switchAssetsTab('list')">
-          <i class="ph ph-arrow-left"></i> Back to Overview
+          <i class="ph ph-arrow-left"></i> ${t('ui_backToOverview')}
         </button>
         <h3 class="training-form-title">
           <i class="ph ph-buildings"></i>
-          ${isEdit ? 'Edit Asset' : 'New Asset'}
+          ${isEdit ? t('assets_editAsset') : t('assets_newAsset')}
         </h3>
       </div>
       <div class="training-form-body">
 
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-info"></i> Basic Information</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-info"></i> ${t('asset_basicInfo')}</h4>
           <div class="form-group">
-            <label class="form-label">Name <span class="form-required">*</span></label>
-            <input id="asName" class="form-input" value="${escHtml(item?.name||'')}" placeholder="Asset name">
+            <label class="form-label">${t('ui_name')} <span class="form-required">*</span></label>
+            <input id="asName" class="form-input" value="${escHtml(item?.name||'')}" placeholder="${t('asset_namePh')}">
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Category</label>
+              <label class="form-label">${t('ui_category')}</label>
               <select id="asCat" class="select">${catOptions}</select>
             </div>
             <div class="form-group">
-              <label class="form-label">Type</label>
+              <label class="form-label">${t('col_type')}</label>
               <select id="asType" class="select">${typeOptions}</select>
             </div>
           </div>
           <div class="form-group">
-            <label class="form-label">Description</label>
-            <textarea id="asDesc" class="form-input" rows="3" placeholder="Brief description of the asset">${escHtml(item?.description||'')}</textarea>
+            <label class="form-label">${t('ui_description')}</label>
+            <textarea id="asDesc" class="form-input" rows="3" placeholder="${t('asset_descPh')}">${escHtml(item?.description||'')}</textarea>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Status</label>
+              <label class="form-label">${t('col_status')}</label>
               <select id="asStatus" class="select">${statusOptions}</select>
             </div>
             <div class="form-group">
-              <label class="form-label">Tags (comma-separated)</label>
-              <input id="asTags" class="form-input" value="${escHtml((item?.tags||[]).join(', '))}" placeholder="e.g. erp, production">
+              <label class="form-label">${t('ui_tagsCsv')}</label>
+              <input id="asTags" class="form-input" value="${escHtml((item?.tags||[]).join(', '))}" placeholder="${t('asset_tagsPh')}">
             </div>
           </div>
         </div>
 
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-shield-check"></i> Classification &amp; Criticality <span style="font-size:.75rem;color:var(--text-subtle);font-weight:400">(ISO 27001 A.5.12)</span></h4>
+          <h4 class="training-form-section-title"><i class="ph ph-shield-check"></i> ${t('assets_classCritTitle')} <span style="font-size:.75rem;color:var(--text-subtle);font-weight:400">(ISO 27001 A.5.12)</span></h4>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Classification</label>
-              <select id="asClass" class="select">${classOptions}</select>
+              <label class="form-label">${t('assets_classification')}</label>
+              <select id="asClass" class="select" onchange="_syncAssetConfidentiality('class')">${classOptions}</select>
             </div>
             <div class="form-group">
-              <label class="form-label">Criticality</label>
+              <label class="form-label">${t('assets_criticality')}</label>
               <select id="asCrit" class="select">${critOptions}</select>
             </div>
           </div>
         </div>
 
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-users"></i> Responsibilities</h4>
+          <h4 class="training-form-section-title">
+            <i class="ph ph-shield-star"></i> ${escHtml(t('assets_protection'))}
+            <span style="font-size:.75rem;color:var(--text-subtle);font-weight:400">(ISO 27001 / BSI IT-Grundschutz)</span>
+          </h4>
+          <p class="asset-prot-hint">${escHtml(t('assets_inheritHint'))}</p>
+          <div class="asset-prot-grid">
+            ${_assetProtFields(item)}
+            ${_assetProtOverrideToggle(item)}
+          </div>
+        </div>
+
+        <div class="training-form-section">
+          <h4 class="training-form-section-title"><i class="ph ph-graph"></i> ${escHtml(t('assets_dependsOn'))}</h4>
+          <p class="asset-prot-hint">${escHtml(t('assets_selectDeps'))}</p>
+          ${_assetDepPicker(allAssets)}
+          <div id="asDepTags" class="asset-dep-selected"></div>
+        </div>
+
+        <div class="training-form-section">
+          <h4 class="training-form-section-title"><i class="ph ph-users"></i> ${t('asset_responsibilities')}</h4>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Information Owner</label>
-              <input id="asOwner" class="form-input" value="${escHtml(item?.owner||'')}" placeholder="Information owner name">
+              <label class="form-label">${t('asset_infoOwner')}</label>
+              <input id="asOwner" class="form-input" value="${escHtml(item?.owner||'')}" placeholder="${t('asset_infoOwnerPh')}">
             </div>
             <div class="form-group">
-              <label class="form-label">Owner E-Mail</label>
-              <input id="asOwnerEmail" type="email" class="form-input" value="${escHtml(item?.ownerEmail||'')}" placeholder="owner@company.com">
+              <label class="form-label">${t('ui_ownerEmail')}</label>
+              <input id="asOwnerEmail" type="email" class="form-input" value="${escHtml(item?.ownerEmail||'')}" placeholder="${t('asset_ownerEmailPh')}">
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Technical Custodian</label>
-              <input id="asCustodian" class="form-input" value="${escHtml(item?.custodian||'')}" placeholder="Team or person">
+              <label class="form-label">${t('asset_technicalCustodian')}</label>
+              <input id="asCustodian" class="form-input" value="${escHtml(item?.custodian||'')}" placeholder="${t('asset_teamPersonPh')}">
             </div>
             <div class="form-group">
-              <label class="form-label">Responsible Unit (OE)</label>
+              <label class="form-label">${t('asset_responsibleUnit')}</label>
               <select id="asOrgUnit" class="select">${ouOptsAsset}</select>
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Entity</label>
+              <label class="form-label">${t('ui_entity')}</label>
               <select id="asEntity" class="select">${entityOptions}</select>
             </div>
           </div>
         </div>
 
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-gear"></i> Technical Details</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-gear"></i> ${t('asset_technicalDetails')}</h4>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Manufacturer / Vendor</label>
-              <input id="asVendor" class="form-input" value="${escHtml(item?.vendor||'')}" placeholder="e.g. SAP SE, Microsoft">
+              <label class="form-label">${t('asset_manufacturerVendor')}</label>
+              <input id="asVendor" class="form-input" value="${escHtml(item?.vendor||'')}" placeholder="${t('asset_vendorPh')}">
             </div>
             <div class="form-group">
-              <label class="form-label">Version</label>
-              <input id="asVersion" class="form-input" value="${escHtml(item?.version||'')}" placeholder="e.g. 2023, v2.9">
+              <label class="form-label">${t('ui_version')}</label>
+              <input id="asVersion" class="form-input" value="${escHtml(item?.version||'')}" placeholder="${t('asset_versionPh')}">
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Serial Number / Asset ID</label>
-              <input id="asSerial" class="form-input" value="${escHtml(item?.serialNumber||'')}" placeholder="Serial number or internal ID">
+              <label class="form-label">${t('asset_serialNumber')}</label>
+              <input id="asSerial" class="form-input" value="${escHtml(item?.serialNumber||'')}" placeholder="${t('asset_serialNumberPh')}">
             </div>
             <div class="form-group">
-              <label class="form-label">Location / Room</label>
-              <input id="asLocation" class="form-input" value="${escHtml(item?.location||'')}" placeholder="e.g. DC Frankfurt, Room A-03">
+              <label class="form-label">${t('ui_location')}</label>
+              <input id="asLocation" class="form-input" value="${escHtml(item?.location||'')}" placeholder="${t('asset_locationPh')}">
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Purchase Date</label>
+              <label class="form-label">${t('ui_purchaseDate')}</label>
               <input id="asPurchase" type="date" class="form-input" value="${item?.purchaseDate||''}" style="color-scheme:dark">
             </div>
             <div class="form-group">
-              <label class="form-label">End-of-Life Date</label>
+              <label class="form-label">${t('asset_eolDate')}</label>
               <input id="asEol" type="date" class="form-input" value="${item?.endOfLifeDate||''}" style="color-scheme:dark">
             </div>
           </div>
         </div>
 
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-note-pencil"></i> Notes</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-note-pencil"></i> ${t('ui_notes')}</h4>
           <div class="form-group">
-            <textarea id="asNotes" class="form-input" rows="4" placeholder="Internal remarks, maintenance notes, references to other documents…">${escHtml(item?.notes||'')}</textarea>
+            <textarea id="asNotes" class="form-input" rows="4" placeholder="${t('asset_notesPh')}">${escHtml(item?.notes||'')}</textarea>
           </div>
           ${renderLinksBlock('as', item?.linkedControls||[], item?.linkedPolicies||[])}
         </div>
 
       </div>
       <div class="training-form-footer">
-        <button class="btn btn-secondary" onclick="switchAssetsTab('list')">Cancel</button>
+        <button class="btn btn-secondary" onclick="switchAssetsTab('list')">${t('ui_cancel')}</button>
         <button class="btn btn-primary" onclick="saveAsset('${id||''}')">
-          <i class="ph ph-floppy-disk"></i> Save
+          <i class="ph ph-floppy-disk"></i> ${t('ui_save')}
         </button>
       </div>
     </div>
   `
   initLinkPickers('as')
+  _renderAssetDepTags()
 }
 
 async function saveAsset(id) {
@@ -11680,6 +12463,23 @@ async function saveAsset(id) {
     notes:          dom('asNotes')?.value             || '',
     linkedControls: getLinkedValues('as', 'ctrl'),
     linkedPolicies: getLinkedValues('as', 'pol'),
+    dependsOn: [..._assetFormDeps],
+  }
+
+  // #64 Teil 2: Gesperrte Felder zeigen die Vorgabe des Typs. Würden sie
+  // mitgesendet, schriebe das Speichern den Typwert als Eigenwert fest und der
+  // Bezug zum Typ ginge unbemerkt verloren. Deshalb: nur senden, wenn der
+  // Nutzer die Werte auch bearbeiten durfte.
+  const overrideEl = dom('asProtOverride')
+  payload.protectionOverride = overrideEl ? overrideEl.checked : false
+  const felderGesperrt = !!overrideEl && !overrideEl.checked
+  if (!felderGesperrt) {
+    payload.protection = {
+      c:    dom('asProt_c')?.value    || null,
+      i:    dom('asProt_i')?.value    || null,
+      a:    dom('asProt_a')?.value    || null,
+      auth: dom('asProt_auth')?.value || null,
+    }
   }
   if (!payload.name) { alert('Name is required'); return }
   const url    = id ? `/assets/${id}` : '/assets'
@@ -11694,6 +12494,843 @@ async function deleteAsset(id) {
   const res = await fetch(`/assets/${id}`, { method: 'DELETE', headers: apiHeaders() })
   if (!res.ok) { const e = await res.json().catch(()=>({})); alert(e.error || 'Error'); return }
   switchAssetsTab(_assetsTab)
+}
+
+// ── Abhängigkeits- und Vererbungsgraph (Canvas) ───────────────
+// Ebenen ergeben sich aus der Abhängigkeitsrichtung: Assets, von denen nichts
+// abhängt (typisch Anwendungen), stehen oben; Infrastruktur wandert nach unten.
+// Vererbung fließt entlang der Pfeile von oben nach unten.
+
+const AG_NODE_W = 200, AG_NODE_H = 58, AG_GAP_X = 26, AG_GAP_Y = 78, AG_PAD = 28
+
+let _assetGraphState = null
+
+function _layoutAssetGraph(nodes, edges) {
+  const byId  = new Map(nodes.map(n => [n.id, n]))
+  const layer = new Map()
+  const busy  = new Set()
+
+  function calcLayer(id) {
+    if (layer.has(id)) return layer.get(id)
+    if (busy.has(id)) return 0                    // Zyklenschutz bei Altdaten
+    busy.add(id)
+    const node    = byId.get(id)
+    const parents = (node.requiredBy || []).filter(p => byId.has(p))
+    const value   = parents.length ? Math.max(...parents.map(calcLayer)) + 1 : 0
+    busy.delete(id)
+    layer.set(id, value)
+    return value
+  }
+  nodes.forEach(n => calcLayer(n.id))
+
+  const rows = []
+  for (const node of nodes) {
+    const l = layer.get(node.id) || 0
+    ;(rows[l] = rows[l] || []).push(node)
+  }
+  rows.forEach(row => row.sort((a, b) => (a.name || '').localeCompare(b.name || '')))
+
+  const widest = Math.max(1, ...rows.map(r => r.length))
+  const width  = AG_PAD * 2 + widest * AG_NODE_W + (widest - 1) * AG_GAP_X
+  const height = AG_PAD * 2 + rows.length * AG_NODE_H + Math.max(0, rows.length - 1) * AG_GAP_Y
+
+  const placed = new Map()
+  rows.forEach((row, li) => {
+    const rowWidth = row.length * AG_NODE_W + (row.length - 1) * AG_GAP_X
+    const startX   = (width - rowWidth) / 2
+    row.forEach((node, ci) => {
+      placed.set(node.id, {
+        node,
+        x: startX + ci * (AG_NODE_W + AG_GAP_X),
+        y: AG_PAD + li * (AG_NODE_H + AG_GAP_Y),
+        w: AG_NODE_W, h: AG_NODE_H,
+      })
+    })
+  })
+
+  return { placed, width, height, edges: edges.filter(e => placed.has(e.from) && placed.has(e.to)) }
+}
+
+function _agTheme() {
+  const cs = getComputedStyle(document.documentElement)
+  const pick = (name, fallback) => (cs.getPropertyValue(name) || '').trim() || fallback
+  return {
+    text:   pick('--text', '#e6edf3'),
+    subtle: pick('--text-subtle', '#8C9BAB'),
+    border: pick('--border', '#30363d'),
+    panel:  pick('--surface', '#161b22'),
+  }
+}
+
+function _drawAssetGraph(canvas, layout, selectedId) {
+  const theme = _agTheme()
+  const dpr   = window.devicePixelRatio || 1
+  canvas.width        = Math.round(layout.width  * dpr)
+  canvas.height       = Math.round(layout.height * dpr)
+  canvas.style.width  = layout.width  + 'px'
+  canvas.style.height = layout.height + 'px'
+
+  const ctx = canvas.getContext('2d')
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, layout.width, layout.height)
+
+  // Kanten: vom abhängigen Asset (oben) zur Abhängigkeit (unten)
+  for (const edge of layout.edges) {
+    const from = layout.placed.get(edge.from)
+    const to   = layout.placed.get(edge.to)
+    const x1 = from.x + from.w / 2, y1 = from.y + from.h
+    const x2 = to.x   + to.w   / 2, y2 = to.y
+    const active = selectedId && (edge.from === selectedId || edge.to === selectedId)
+
+    ctx.save()
+    ctx.strokeStyle = active ? '#60a5fa' : theme.border
+    ctx.lineWidth   = active ? 2 : 1.2
+    ctx.beginPath()
+    ctx.moveTo(x1, y1)
+    ctx.bezierCurveTo(x1, y1 + AG_GAP_Y * 0.5, x2, y2 - AG_GAP_Y * 0.5, x2, y2)
+    ctx.stroke()
+
+    // Pfeilspitze in Vererbungsrichtung (nach unten)
+    const size = 6
+    ctx.fillStyle = active ? '#60a5fa' : theme.border
+    ctx.beginPath()
+    ctx.moveTo(x2, y2)
+    ctx.lineTo(x2 - size, y2 - size * 1.6)
+    ctx.lineTo(x2 + size, y2 - size * 1.6)
+    ctx.closePath()
+    ctx.fill()
+    ctx.restore()
+  }
+
+  // Knoten
+  for (const { node, x, y, w, h } of layout.placed.values()) {
+    const selected = node.id === selectedId
+    ctx.save()
+    ctx.beginPath()
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, 8)
+    else ctx.rect(x, y, w, h)
+    ctx.fillStyle = theme.panel
+    ctx.fill()
+    ctx.lineWidth   = selected ? 2 : 1
+    ctx.strokeStyle = selected ? '#60a5fa' : (node.inherited ? '#f0b429' : theme.border)
+    if (node.inherited && !selected) ctx.setLineDash([4, 3])
+    ctx.stroke()
+    ctx.setLineDash([])
+
+    // Name (bei Bedarf gekürzt)
+    ctx.fillStyle = theme.text
+    ctx.font = '600 12.5px system-ui, sans-serif'
+    let label = node.name || node.id
+    const maxW = w - 20
+    if (ctx.measureText(label).width > maxW) {
+      while (label.length > 1 && ctx.measureText(label + '…').width > maxW) label = label.slice(0, -1)
+      label += '…'
+    }
+    ctx.fillText(label, x + 10, y + 21)
+
+    // Effektive Schutzziele als farbige Kürzel
+    ctx.font = '700 11px ui-monospace, monospace'
+    let cx = x + 10
+    for (const goal of ASSET_PROT_GOALS) {
+      const v = node.effectiveProtection?.[goal.key]
+      if (v === null || v === undefined) continue
+      const own       = node.protection?.[goal.key]
+      const inherited = node.protectionOrigins?.[goal.key] && node.protectionOrigins[goal.key] !== node.id
+      const text      = `${goal.letter}${v}${inherited ? '↑' : ''}`
+      ctx.fillStyle   = protLevelColor(v)
+      ctx.globalAlpha = inherited && own !== v ? 0.95 : 1
+      ctx.fillText(text, cx, y + 41)
+      cx += ctx.measureText(text).width + 9
+      ctx.globalAlpha = 1
+    }
+    ctx.restore()
+  }
+}
+
+function _assetGraphDetail(node, byId) {
+  if (!node) return ''
+  const rowsHtml = ASSET_PROT_GOALS.map(g => {
+    const eff = node.effectiveProtection?.[g.key]
+    if (eff === null || eff === undefined) return ''
+    const own = node.protection?.[g.key]
+    const src = node.protectionOrigins?.[g.key]
+    const inherited = src && src !== node.id
+    return `<div class="agd-row">
+      <span class="agd-key">${escHtml(t(g.i18n))}</span>
+      <span><strong style="color:${protLevelColor(eff)}">${eff}</strong>
+        ${inherited
+          ? `<span style="color:var(--text-subtle)"> — ${escHtml(t('assets_ownValue'))} ${own ?? '—'},
+             ${escHtml(t('assets_inheritedFrom'))} <strong>${escHtml(byId.get(src)?.name || src)}</strong></span>`
+          : ''}
+      </span>
+    </div>`
+  }).join('')
+
+  const nameList = ids => (ids || []).length
+    ? (ids || []).map(i => escHtml(byId.get(i)?.name || i)).join(', ')
+    : `<span style="color:var(--text-subtle)">—</span>`
+
+  return `<div class="asset-graph-detail">
+    <h4><i class="ph ph-buildings"></i> ${escHtml(node.name || node.id)}</h4>
+    ${rowsHtml}
+    <div class="agd-row"><span class="agd-key">${escHtml(t('assets_dependsOn'))}</span><span>${nameList(node.dependsOn)}</span></div>
+    <div class="agd-row"><span class="agd-key">${escHtml(t('assets_requiredBy'))}</span><span>${nameList(node.requiredBy)}</span></div>
+  </div>`
+}
+
+function _selectAssetGraphNode(id) {
+  if (!_assetGraphState) return
+  _assetGraphState.selected = _assetGraphState.selected === id ? null : id
+  const { canvas, layout, byId, selected } = _assetGraphState
+  _drawAssetGraph(canvas, layout, selected)
+  const detail = dom('assetGraphDetail')
+  if (detail) detail.innerHTML = selected ? _assetGraphDetail(byId.get(selected), byId) : ''
+}
+
+async function renderAssetsGraph(el) {
+  const res = await fetch('/assets/graph', { headers: apiHeaders() })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const graph = await res.json()
+  _cacheAssetNames(graph.nodes)
+
+  // Nur Assets zeigen, die tatsächlich in Beziehungen stehen — isolierte Assets
+  // würden den Graphen fluten, ohne Aussage zu liefern.
+  const connected = graph.nodes.filter(n => (n.dependsOn || []).length || (n.requiredBy || []).length)
+  const isolated  = graph.nodes.length - connected.length
+
+  const summary = `
+    <div class="asset-summary-grid">
+      <div class="asset-summary-card">
+        <div class="assc-value">${connected.length}</div>
+        <div class="assc-label">${escHtml(t('assets_tabDeps'))}</div>
+      </div>
+      <div class="asset-summary-card">
+        <div class="assc-value">${graph.edges.length}</div>
+        <div class="assc-label">${t('ui_relations')}</div>
+      </div>
+      <div class="asset-summary-card">
+        <div class="assc-value" style="color:#f0b429">${graph.nodes.filter(n => n.inherited).length}</div>
+        <div class="assc-label">${escHtml(t('assets_inheritedCount'))}</div>
+      </div>
+      <div class="asset-summary-card">
+        <div class="assc-value" style="color:var(--text-subtle)">${isolated}</div>
+        <div class="assc-label">${escHtml(t('assets_noDeps'))}</div>
+      </div>
+    </div>`
+
+  if (!connected.length) {
+    el.innerHTML = summary + `<p class="asset-prot-hint" style="padding:16px">${escHtml(t('assets_graphEmpty'))}</p>`
+    return
+  }
+
+  const layout = _layoutAssetGraph(connected, graph.edges)
+
+  el.innerHTML = summary + `
+    <p class="asset-prot-hint">${escHtml(t('assets_inheritHint'))}</p>
+    <div class="asset-graph-wrap">
+      <canvas id="assetGraphCanvas"></canvas>
+      <div class="asset-graph-legend">
+        <span class="agl-item"><span class="agl-swatch" style="color:#f0b429"></span> ${escHtml(t('assets_inheritedCount'))}</span>
+        ${[1,2,3,4].map(v => `<span class="agl-item"><span class="agl-swatch" style="color:${protLevelColor(v)};background:${protLevelColor(v)}"></span> ${escHtml(ASSET_PROT_LEVELS[v].label)}</span>`).join('')}
+        <span class="agl-item" style="margin-left:auto"><i class="ph ph-arrow-down"></i> ${escHtml(t('assets_inheritedFrom'))} ↓</span>
+      </div>
+    </div>
+    <div id="assetGraphDetail"></div>`
+
+  const canvas = dom('assetGraphCanvas')
+  const byId   = new Map(connected.map(n => [n.id, n]))
+  _assetGraphState = { canvas, layout, byId, selected: null }
+  _drawAssetGraph(canvas, layout, null)
+
+  canvas.addEventListener('click', ev => {
+    const rect = canvas.getBoundingClientRect()
+    const px = ev.clientX - rect.left
+    const py = ev.clientY - rect.top
+    for (const { node, x, y, w, h } of layout.placed.values()) {
+      if (px >= x && px <= x + w && py >= y && py <= y + h) { _selectAssetGraphNode(node.id); return }
+    }
+    _selectAssetGraphNode(null)
+  })
+}
+
+// ════════════════════════════════════════════════════════════
+// NIS2 — Art. 21 Governance-Checkliste + Art. 23 Meldefristen
+// ════════════════════════════════════════════════════════════
+
+let _nis2Tab = 'governance'
+
+const NIS2_PRIO = {
+  CRITICAL: { color: '#f87171' },
+  HIGH:     { color: '#f0b429' },
+  MEDIUM:   { color: '#60a5fa' },
+}
+
+const NIS2_STATUS = {
+  open:        { color: '#8C9BAB', i18n: 'nis2_statusOpen'     },
+  in_progress: { color: '#60a5fa', i18n: 'nis2_statusProgress' },
+  completed:   { color: '#4ade80', i18n: 'nis2_statusDone'     },
+  na:          { color: '#6b7280', i18n: 'nis2_statusNa'       },
+}
+
+const NIS2_PHASE_STATE = {
+  pending:   { color: '#8C9BAB', icon: 'ph-clock',          i18n: 'nis2_statePending'   },
+  due_soon:  { color: '#f0b429', icon: 'ph-warning',        i18n: 'nis2_stateDueSoon'   },
+  overdue:   { color: '#f87171', icon: 'ph-warning-octagon',i18n: 'nis2_stateOverdue'   },
+  submitted: { color: '#4ade80', icon: 'ph-check-circle',   i18n: 'nis2_stateSubmitted' },
+}
+
+const NIS2_PHASE_I18N = {
+  earlyWarning: 'nis2_phaseEarly',
+  notification: 'nis2_phaseNotify',
+  finalReport:  'nis2_phaseFinal',
+}
+
+function _nis2PrioLabel(p) {
+  return { CRITICAL: t('nis2_prioCritical'), HIGH: t('nis2_prioHigh'), MEDIUM: t('nis2_prioMedium') }[p] || p
+}
+
+function nis2Badge(text, color) {
+  return `<span class="asset-badge" style="color:${color};border-color:${color}">${escHtml(text)}</span>`
+}
+
+function nis2StatusBadge(status) {
+  const s = NIS2_STATUS[status] || NIS2_STATUS.open
+  return nis2Badge(t(s.i18n), s.color)
+}
+
+function fmtDateTime(iso) {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString()
+}
+
+async function renderNis2() {
+  dom('nis2Container')?.remove()
+  const main = document.querySelector('main') || document.body
+  const container = document.createElement('div')
+  container.id = 'nis2Container'
+  container.className = 'training-container'
+  main.appendChild(container)
+
+  const tabs = [
+    { id: 'governance', get label() { return t('nis2_tabGovernance') }, icon: 'ph-list-checks' },
+    { id: 'deadlines',  get label() { return t('nis2_tabDeadlines')  }, icon: 'ph-timer' },
+  ]
+
+  container.innerHTML = `
+    <div class="training-header">
+      <h2 class="training-title"><i class="ph ph-shield-star"></i> NIS2</h2>
+      <div class="training-tab-bar">
+        ${tabs.map(tab => `<button class="training-tab${tab.id === _nis2Tab ? ' active' : ''}" data-tab="${tab.id}">
+          <i class="ph ${tab.icon}"></i> ${tab.label}
+        </button>`).join('')}
+      </div>
+    </div>
+    <div id="nis2TabContent" class="training-tab-content"></div>
+  `
+  container.querySelectorAll('.training-tab').forEach(btn => {
+    btn.addEventListener('click', () => switchNis2Tab(btn.dataset.tab))
+  })
+  switchNis2Tab(_nis2Tab)
+}
+
+async function switchNis2Tab(tab) {
+  _nis2Tab = tab
+  // Auch bei programmatischem Wechsel (z. B. "Back" aus einem Formular) muss
+  // die Tab-Leiste mitziehen, sonst bleibt die Markierung stehen.
+  document.querySelectorAll('#nis2Container .training-tab')
+    .forEach(b => b.classList.toggle('active', b.dataset.tab === tab))
+
+  const el = dom('nis2TabContent')
+  if (!el) return
+  el.innerHTML = `<p style="color:var(--text-subtle);padding:24px">${t('ui_loading')}</p>`
+  try {
+    if (tab === 'governance') await renderNis2Governance(el)
+    if (tab === 'deadlines')  await renderNis2Deadlines(el)
+  } catch (e) {
+    el.innerHTML = `<p style="color:var(--danger-text);padding:24px"><i class="ph ph-warning"></i> ${t('error')}: ${escHtml(e.message)}</p>`
+  }
+}
+
+// ── Art. 21 — Governance-Checkliste ───────────────────────────
+
+async function renderNis2Governance(el) {
+  const res = await fetch('/nis2/governance', { headers: apiHeaders() })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const { items, summary } = await res.json()
+
+  const canEdit = (ROLE_RANK[getCurrentRole()] || 0) >= ROLE_RANK.contentowner
+
+  el.innerHTML = `
+    <div class="asset-summary-grid">
+      <div class="asset-summary-card">
+        <div class="assc-value" style="color:#4ade80">${summary.completionPct}%</div>
+        <div class="assc-label">${escHtml(t('nis2_completion'))}</div>
+      </div>
+      <div class="asset-summary-card">
+        <div class="assc-value">${summary.completed} / ${summary.total}</div>
+        <div class="assc-label">${escHtml(t('nis2_statusDone'))}</div>
+      </div>
+      <div class="asset-summary-card">
+        <div class="assc-value" style="color:${summary.criticalOpen ? '#f87171' : '#4ade80'}">${summary.criticalOpen}</div>
+        <div class="assc-label">${escHtml(t('nis2_criticalOpen'))}</div>
+      </div>
+      <div class="asset-summary-card">
+        <div class="assc-value" style="color:${summary.unassigned ? '#f0b429' : '#4ade80'}">${summary.unassigned}</div>
+        <div class="assc-label">${escHtml(t('nis2_unassigned'))}</div>
+      </div>
+      <div class="asset-summary-card">
+        <div class="assc-value">${summary.withEvidence}</div>
+        <div class="assc-label">${escHtml(t('nis2_withEvidence'))}</div>
+      </div>
+    </div>
+
+    <p class="asset-prot-hint">${escHtml(t('nis2_art21Hint'))}</p>
+
+    <div class="asset-filter-bar">
+      <select id="nis2FilterPrio" onchange="_filterNis2()">
+        <option value="">${escHtml(t('nis2_allPriorities'))}</option>
+        ${Object.keys(NIS2_PRIO).map(p => `<option value="${p}">${_nis2PrioLabel(p)}</option>`).join('')}
+      </select>
+      <select id="nis2FilterStatus" onchange="_filterNis2()">
+        <option value="">${escHtml(t('nis2_allStatuses'))}</option>
+        ${Object.entries(NIS2_STATUS).map(([v, s]) => `<option value="${v}">${escHtml(t(s.i18n))}</option>`).join('')}
+      </select>
+      <select id="nis2FilterSub" onchange="_filterNis2()">
+        <option value="">${escHtml(t('nis2_allSubs'))}</option>
+        ${'abcdefghij'.split('').map(c => `<option value="${c}">${c})</option>`).join('')}
+      </select>
+      <input id="nis2Search" placeholder="${t('ui_searchPh')}" oninput="_filterNis2()" style="flex:1;min-width:140px">
+    </div>
+    <div id="nis2TableWrap"></div>
+  `
+
+  _nis2AllItems = items
+  _renderNis2Table(items, canEdit)
+}
+
+let _nis2AllItems = []
+
+function _renderNis2Table(items, canEdit) {
+  const el = dom('nis2TableWrap')
+  if (!el) return
+  if (!items.length) {
+    el.innerHTML = `<p style="color:var(--text-subtle);padding:16px">${t('nis2_noItems')}</p>`
+    return
+  }
+
+  el.innerHTML = `
+    <table class="asset-table">
+      <thead><tr>
+        <th>#</th>
+        <th>${escHtml(t('nis2_subParagraph'))}</th>
+        <th>${escHtml(t('ui_priority'))}</th>
+        <th>${escHtml(t('col_title'))}</th>
+        <th>${escHtml(t('col_status'))}</th>
+        <th>${escHtml(t('nis2_owner'))}</th>
+        <th>${escHtml(t('nis2_withEvidence'))}</th>
+        ${canEdit ? '<th></th>' : ''}
+      </tr></thead>
+      <tbody>
+        ${items.map(item => `<tr>
+          <td style="font-size:.75rem;color:var(--text-subtle)">${escHtml(item.id.replace('nis2_gov_', ''))}</td>
+          <td style="font-size:.78rem" title="${escHtml(item.subParagraphText)}">${escHtml(item.subParagraph)})</td>
+          <td>${nis2Badge(_nis2PrioLabel(item.priority), NIS2_PRIO[item.priority]?.color || '#8C9BAB')}</td>
+          <td>
+            <strong>${escHtml(item.title)}</strong>
+            <br><span style="font-size:.74rem;color:var(--text-subtle)">${escHtml(item.category)}</span>
+          </td>
+          <td>${nis2StatusBadge(item.status)}</td>
+          <td style="font-size:.78rem">${escHtml(item.ownerEmail || '—')}</td>
+          <td style="font-size:.78rem">${item.evidenceUrls.length ? `<i class="ph ph-paperclip"></i> ${item.evidenceUrls.length}` : '—'}</td>
+          ${canEdit ? `<td>
+            <button class="btn btn-secondary btn-xs" onclick="openNis2ItemForm('${item.id}')">
+              <i class="ph ph-pencil"></i>
+            </button>
+          </td>` : ''}
+        </tr>`).join('')}
+      </tbody>
+    </table>
+  `
+}
+
+function _filterNis2() {
+  const prio   = dom('nis2FilterPrio')?.value   || ''
+  const status = dom('nis2FilterStatus')?.value || ''
+  const sub    = dom('nis2FilterSub')?.value    || ''
+  const search = (dom('nis2Search')?.value || '').toLowerCase()
+
+  let list = _nis2AllItems
+  if (prio)   list = list.filter(i => i.priority     === prio)
+  if (status) list = list.filter(i => i.status       === status)
+  if (sub)    list = list.filter(i => i.subParagraph === sub)
+  if (search) list = list.filter(i =>
+    (i.title || '').toLowerCase().includes(search) ||
+    (i.description || '').toLowerCase().includes(search) ||
+    (i.category || '').toLowerCase().includes(search))
+
+  const canEdit = (ROLE_RANK[getCurrentRole()] || 0) >= ROLE_RANK.contentowner
+  _renderNis2Table(list, canEdit)
+}
+
+/** Ganzseitiges Inline-Formular (kein Modal) für ein Checklisten-Item. */
+async function openNis2ItemForm(id) {
+  const res = await fetch(`/nis2/governance/${id}`, { headers: apiHeaders() })
+  if (!res.ok) return
+  const item = await res.json()
+
+  const el = dom('nis2TabContent')
+  if (!el) return
+
+  const statusOptions = Object.entries(NIS2_STATUS)
+    .map(([v, s]) => `<option value="${v}"${item.status === v ? ' selected' : ''}>${escHtml(t(s.i18n))}</option>`).join('')
+
+  el.innerHTML = `
+    <div class="training-form-page">
+      <div class="training-form-header">
+        <button class="btn btn-secondary btn-sm" onclick="switchNis2Tab('governance')">
+          <i class="ph ph-arrow-left"></i> ${t('ui_back')}
+        </button>
+        <h3 class="training-form-title">
+          <i class="ph ph-shield-star"></i> ${escHtml(item.title)}
+        </h3>
+      </div>
+      <div class="training-form-body">
+
+        <div class="training-form-section">
+          <h4 class="training-form-section-title">
+            <i class="ph ph-info"></i> Art. ${escHtml(item.article)} lit. ${escHtml(item.subParagraph)}
+            ${nis2Badge(item.priority, NIS2_PRIO[item.priority]?.color || '#8C9BAB')}
+          </h4>
+          <p style="font-size:.86rem;line-height:1.5">${escHtml(item.description)}</p>
+          <p style="font-size:.76rem;color:var(--text-subtle);margin-top:8px">
+            <strong>${escHtml(item.subParagraph)})</strong> ${escHtml(item.subParagraphText)}
+          </p>
+        </div>
+
+        <div class="training-form-section">
+          <h4 class="training-form-section-title"><i class="ph ph-check-square"></i> ${t('col_status')}</h4>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">${t('col_status')}</label>
+              <select id="nis2Status" class="select">${statusOptions}</select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">${escHtml(t('nis2_ownerEmail'))}</label>
+              <input id="nis2OwnerEmail" type="email" class="form-input"
+                     value="${escHtml(item.ownerEmail || '')}" placeholder="owner@company.com">
+            </div>
+          </div>
+          ${item.completedAt ? `<p style="font-size:.76rem;color:var(--text-subtle)">
+            <i class="ph ph-check-circle"></i> ${escHtml(t('nis2_statusDone'))}: ${escHtml(fmtDateTime(item.completedAt))}
+          </p>` : ''}
+        </div>
+
+        <div class="training-form-section">
+          <h4 class="training-form-section-title"><i class="ph ph-paperclip"></i> ${escHtml(t('nis2_evidence'))}</h4>
+          <div class="form-group">
+            <textarea id="nis2Evidence" class="form-input" rows="3"
+              placeholder="https://intranet/nachweis.pdf">${escHtml((item.evidenceUrls || []).join('\n'))}</textarea>
+          </div>
+        </div>
+
+        <div class="training-form-section">
+          <h4 class="training-form-section-title"><i class="ph ph-note-pencil"></i> ${escHtml(t('nis2_notes'))}</h4>
+          <div class="form-group">
+            <textarea id="nis2Notes" class="form-input" rows="4">${escHtml(item.notes || '')}</textarea>
+          </div>
+        </div>
+
+      </div>
+      <div class="training-form-footer">
+        <button class="btn btn-secondary" onclick="switchNis2Tab('governance')">${t('ui_cancel')}</button>
+        <button class="btn btn-primary" onclick="saveNis2Item('${item.id}')">
+          <i class="ph ph-floppy-disk"></i> ${t('ui_save')}
+        </button>
+      </div>
+    </div>
+  `
+}
+
+async function saveNis2Item(id) {
+  const payload = {
+    status:       dom('nis2Status')?.value || 'open',
+    ownerEmail:   dom('nis2OwnerEmail')?.value?.trim() || '',
+    notes:        dom('nis2Notes')?.value || '',
+    evidenceUrls: (dom('nis2Evidence')?.value || '').split('\n').map(s => s.trim()).filter(Boolean),
+  }
+  const res = await fetch(`/nis2/governance/${id}`, {
+    method: 'PUT',
+    headers: { ...apiHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const e = await res.json().catch(() => ({}))
+    alert(e.error || 'Error saving')
+    return
+  }
+  switchNis2Tab('governance')
+}
+
+// ── Art. 23 — Meldefristen ────────────────────────────────────
+
+async function renderNis2Deadlines(el) {
+  const [dlRes, incRes] = await Promise.all([
+    fetch('/nis2/incidents/deadlines', { headers: apiHeaders() }),
+    fetch('/public/incidents', { headers: apiHeaders() }),
+  ])
+  if (!dlRes.ok) throw new Error(`HTTP ${dlRes.status}`)
+
+  const rows      = await dlRes.json()
+  const incidents = incRes.ok ? await incRes.json() : []
+  const canEdit   = (ROLE_RANK[getCurrentRole()] || 0) >= ROLE_RANK.contentowner
+
+  const overdue = rows.filter(r => r.overdue.length).length
+  const dueSoon = rows.filter(r => r.dueSoon.length).length
+
+  // Vorfälle, für die noch keine Fristenverfolgung läuft
+  const tracked   = new Set(rows.map(r => r.id))
+  const untracked = incidents.filter(i => !tracked.has(i.id) && !i.art23)
+
+  const deadlineRows = rows.map(row => {
+    const phaseCells = row.phases.map(p => {
+      const st = NIS2_PHASE_STATE[p.state] || NIS2_PHASE_STATE.pending
+      const left = p.minutesLeft === null ? ''
+        : p.minutesLeft < 0
+          ? ` (−${Math.abs(Math.round(p.minutesLeft / 60))} h)`
+          : ` (${Math.round(p.minutesLeft / 60)} h)`
+      return `<div style="font-size:.78rem;padding:1px 0">
+        <i class="ph ${st.icon}" style="color:${st.color}"></i>
+        ${escHtml(t(NIS2_PHASE_I18N[p.phase]))} — ${escHtml(fmtDateTime(p.deadline))}${left}
+      </div>`
+    }).join('')
+
+    return `<tr>
+      <td><strong>${escHtml(row.refNumber || row.id)}</strong>
+        <br><span style="font-size:.74rem;color:var(--text-subtle)">${escHtml(row.entityName || '—')}</span></td>
+      <td>${phaseCells}</td>
+      <td>${row.overdue.length
+        ? nis2Badge(t('nis2_stateOverdue'), '#f87171')
+        : row.dueSoon.length ? nis2Badge(t('nis2_stateDueSoon'), '#f0b429') : nis2Badge(t('nis2_statePending'), '#8C9BAB')}</td>
+      <td>
+        <button class="btn btn-secondary btn-xs" onclick="openNis2IncidentForm('${row.id}')">
+          <i class="ph ph-arrow-right"></i> ${escHtml(t('nis2_details'))}
+        </button>
+      </td>
+    </tr>`
+  }).join('')
+
+  el.innerHTML = `
+    <div class="asset-summary-grid">
+      <div class="asset-summary-card">
+        <div class="assc-value">${rows.length}</div>
+        <div class="assc-label">${escHtml(t('nis2_tabDeadlines'))}</div>
+      </div>
+      <div class="asset-summary-card">
+        <div class="assc-value" style="color:${overdue ? '#f87171' : '#4ade80'}">${overdue}</div>
+        <div class="assc-label">${escHtml(t('nis2_stateOverdue'))}</div>
+      </div>
+      <div class="asset-summary-card">
+        <div class="assc-value" style="color:${dueSoon ? '#f0b429' : '#4ade80'}">${dueSoon}</div>
+        <div class="assc-label">${escHtml(t('nis2_stateDueSoon'))}</div>
+      </div>
+      <div class="asset-summary-card">
+        <div class="assc-value" style="color:var(--text-subtle)">${untracked.length}</div>
+        <div class="assc-label">${escHtml(t('nis2_startTracking'))}</div>
+      </div>
+    </div>
+
+    <p class="asset-prot-hint">${escHtml(t('nis2_art23Hint'))}</p>
+
+    ${rows.length ? `<table class="asset-table">
+      <thead><tr>
+        <th>${escHtml(t('nis2_incidentCol'))}</th><th>${escHtml(t('nis2_deadline'))}</th><th>${escHtml(t('col_status'))}</th><th></th>
+      </tr></thead>
+      <tbody>${deadlineRows}</tbody>
+    </table>` : `<p class="asset-prot-hint" style="padding:16px">${escHtml(t('nis2_noDeadlines'))}</p>`}
+
+    ${untracked.length && canEdit ? `
+      <div class="asset-category-section" style="margin-top:24px">
+        <div class="asset-category-header">
+          <i class="ph ph-plus-circle"></i> ${escHtml(t('nis2_startTracking'))}
+        </div>
+        <table class="asset-table">
+          <tbody>
+            ${untracked.map(i => `<tr>
+              <td><strong>${escHtml(i.refNumber || i.id)}</strong>
+                <br><span style="font-size:.74rem;color:var(--text-subtle)">${escHtml(i.entityName || '—')}</span></td>
+              <td style="font-size:.78rem">${escHtml(fmtDateTime(i.createdAt))}</td>
+              <td><button class="btn btn-secondary btn-xs" onclick="openNis2IncidentForm('${i.id}')">
+                <i class="ph ph-timer"></i> ${escHtml(t('nis2_startTracking'))}
+              </button></td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>` : ''}
+    ${!incidents.length ? `<p class="asset-prot-hint" style="padding:16px">${escHtml(t('nis2_noIncidents'))}</p>` : ''}
+  `
+}
+
+/** Ganzseitige Inline-Ansicht der Meldefristen eines Vorfalls (kein Modal). */
+async function openNis2IncidentForm(id) {
+  const res = await fetch(`/nis2/incidents/${id}`, { headers: apiHeaders() })
+  if (!res.ok) return
+  const incident = await res.json()
+
+  const el = dom('nis2TabContent')
+  if (!el) return
+  const canEdit = (ROLE_RANK[getCurrentRole()] || 0) >= ROLE_RANK.contentowner
+
+  // Noch keine Fristenverfolgung: nur den Startzeitpunkt abfragen
+  if (!incident.art23) {
+    const defaultWhen = (incident.createdAt || new Date().toISOString()).slice(0, 16)
+    el.innerHTML = `
+      <div class="training-form-page">
+        <div class="training-form-header">
+          <button class="btn btn-secondary btn-sm" onclick="switchNis2Tab('deadlines')">
+            <i class="ph ph-arrow-left"></i> ${t('ui_back')}
+          </button>
+          <h3 class="training-form-title">
+            <i class="ph ph-timer"></i> ${escHtml(incident.refNumber || incident.id)}
+          </h3>
+        </div>
+        <div class="training-form-body">
+          <div class="training-form-section">
+            <h4 class="training-form-section-title"><i class="ph ph-info"></i> ${escHtml(t('nis2_startTracking'))}</h4>
+            <p class="asset-prot-hint">${escHtml(t('nis2_art23Hint'))}</p>
+            <div class="form-group">
+              <label class="form-label">${escHtml(t('nis2_discoveredAt'))}</label>
+              <input id="nis2Discovered" type="datetime-local" class="form-input"
+                     value="${escHtml(defaultWhen)}" style="color-scheme:dark">
+            </div>
+          </div>
+        </div>
+        <div class="training-form-footer">
+          <button class="btn btn-secondary" onclick="switchNis2Tab('deadlines')">${t('ui_cancel')}</button>
+          ${canEdit ? `<button class="btn btn-primary" onclick="startNis2Tracking('${incident.id}')">
+            <i class="ph ph-timer"></i> ${escHtml(t('nis2_startTracking'))}
+          </button>` : ''}
+        </div>
+      </div>`
+    return
+  }
+
+  const phasesHtml = incident.art23Status.phases.map(p => {
+    const st     = NIS2_PHASE_STATE[p.state] || NIS2_PHASE_STATE.pending
+    const report = incident.art23.reports?.[p.phase] || {}
+    const left   = p.minutesLeft === null ? ''
+      : p.minutesLeft < 0
+        ? ` — ${Math.abs(Math.round(p.minutesLeft / 60))} h ${t('nis2_stateOverdue').toLowerCase()}`
+        : ` — ${t('nis2_hoursLeft', { h: Math.round(p.minutesLeft / 60) })}`
+
+    return `<div class="training-form-section">
+      <h4 class="training-form-section-title">
+        <i class="ph ${st.icon}" style="color:${st.color}"></i>
+        ${escHtml(t(NIS2_PHASE_I18N[p.phase]))}
+        ${nis2Badge(t(st.i18n), st.color)}
+      </h4>
+      <p style="font-size:.8rem;color:var(--text-subtle);margin-bottom:10px">
+        ${escHtml(t('nis2_deadline'))}: <strong>${escHtml(fmtDateTime(p.deadline))}</strong>${escHtml(left)}
+        ${p.submittedAt ? `<br><i class="ph ph-check"></i> ${escHtml(t('nis2_stateSubmitted'))}: ${escHtml(fmtDateTime(p.submittedAt))}` : ''}
+      </p>
+      <div class="form-group">
+        <label class="form-label">${escHtml(t('nis2_reportContent'))}</label>
+        <textarea id="nis2Report_${p.phase}" class="form-input" rows="4"
+          ${canEdit ? '' : 'readonly'}>${escHtml(report.content || '')}</textarea>
+      </div>
+      ${canEdit ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-secondary btn-sm" onclick="saveNis2Report('${incident.id}','${p.phase}')">
+          <i class="ph ph-floppy-disk"></i> ${escHtml(t('nis2_saveReport'))}
+        </button>
+        ${!p.submittedAt ? `<button class="btn btn-primary btn-sm" onclick="submitNis2Phase('${incident.id}','${p.phase}')">
+          <i class="ph ph-paper-plane-tilt"></i> ${escHtml(t('nis2_markSubmitted'))}
+        </button>` : ''}
+      </div>` : ''}
+    </div>`
+  }).join('')
+
+  el.innerHTML = `
+    <div class="training-form-page">
+      <div class="training-form-header">
+        <button class="btn btn-secondary btn-sm" onclick="switchNis2Tab('deadlines')">
+          <i class="ph ph-arrow-left"></i> Back
+        </button>
+        <h3 class="training-form-title">
+          <i class="ph ph-timer"></i> ${escHtml(incident.refNumber || incident.id)}
+          ${incident.entityName ? `<span style="font-size:.8rem;color:var(--text-subtle);font-weight:400">${escHtml(incident.entityName)}</span>` : ''}
+        </h3>
+      </div>
+      <div class="training-form-body">
+        <div class="training-form-section">
+          <h4 class="training-form-section-title"><i class="ph ph-info"></i> ${escHtml(t('nis2_discoveredAt'))}</h4>
+          <p style="font-size:.85rem">${escHtml(fmtDateTime(incident.art23.discoveredAt))}</p>
+          <p style="font-size:.82rem;color:var(--text-subtle);margin-top:6px">${escHtml(incident.description || '')}</p>
+        </div>
+        ${phasesHtml}
+      </div>
+      <div class="training-form-footer">
+        <button class="btn btn-secondary" onclick="switchNis2Tab('deadlines')">${t('ui_back')}</button>
+        <button class="btn btn-primary" onclick="exportNis2Report('${incident.id}')">
+          <i class="ph ph-download-simple"></i> ${escHtml(t('nis2_exportReport'))}
+        </button>
+      </div>
+    </div>
+  `
+}
+
+async function startNis2Tracking(id) {
+  const raw = dom('nis2Discovered')?.value
+  const res = await fetch(`/nis2/incidents/${id}/init`, {
+    method: 'POST',
+    headers: { ...apiHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ discoveredAt: raw ? new Date(raw).toISOString() : undefined }),
+  })
+  if (!res.ok) {
+    const e = await res.json().catch(() => ({}))
+    alert(e.error || 'Error')
+    return
+  }
+  openNis2IncidentForm(id)
+}
+
+async function saveNis2Report(id, phase) {
+  const content = dom(`nis2Report_${phase}`)?.value || ''
+  const res = await fetch(`/nis2/incidents/${id}/report/${phase}`, {
+    method: 'PUT',
+    headers: { ...apiHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  })
+  if (!res.ok) { alert('Error'); return }
+  openNis2IncidentForm(id)
+}
+
+async function submitNis2Phase(id, phase) {
+  if (!confirm(`${t('nis2_markSubmitted')}?`)) return
+  const res = await fetch(`/nis2/incidents/${id}/phase/${phase}`, {
+    method: 'POST',
+    headers: { ...apiHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  if (!res.ok) {
+    const e = await res.json().catch(() => ({}))
+    alert(e.error || 'Error')
+    return
+  }
+  openNis2IncidentForm(id)
+}
+
+async function exportNis2Report(id) {
+  const res = await fetch(`/nis2/incidents/${id}/export`, { headers: apiHeaders() })
+  if (!res.ok) { alert('Error'); return }
+  const blob = await res.blob()
+  const url  = URL.createObjectURL(blob)
+  const a    = document.createElement('a')
+  a.href = url
+  a.download = `nis2-art23-${id}.json`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
 }
 
 // ════════════════════════════════════════════════════════════
@@ -11741,25 +13378,25 @@ async function switchGovTab(tab) {
   _govTab = tab
   const el = dom('govTabContent')
   if (!el) return
-  el.innerHTML = '<p style="color:var(--text-subtle);padding:24px">Loading…</p>'
+  el.innerHTML = `<p style="color:var(--text-subtle);padding:24px">${t('ui_loading')}</p>`
   try {
     if (tab === 'reviews')  await renderGovReviews(el)
     if (tab === 'actions')  await renderGovActions(el)
     if (tab === 'meetings') await renderGovMeetings(el)
   } catch(e) {
-    el.innerHTML = `<p style="color:var(--danger-text);padding:24px"><i class="ph ph-warning"></i> Error: ${escHtml(e.message)}</p>`
+    el.innerHTML = `<p style="color:var(--danger-text);padding:24px"><i class="ph ph-warning"></i> ${t('error')}: ${escHtml(e.message)}</p>`
   }
 }
 
-const GOV_REVIEW_TYPE_LABELS = { annual: 'Annual', interim: 'Interim Review', extraordinary: 'Extraordinary' }
-const GOV_REVIEW_STATUS_LABELS = { planned: 'Planned', completed: 'Completed', approved: 'Approved' }
+const GOV_REVIEW_TYPE_LABELS = { get annual() { return t('govl_typeAnnual') }, get interim() { return t('govl_typeInterim') }, get extraordinary() { return t('govl_typeExtra') } }
+const GOV_REVIEW_STATUS_LABELS = { get planned() { return t('govl_statPlanned') }, get completed() { return t('govl_statCompleted') }, get approved() { return t('govl_statApproved') } }
 const GOV_REVIEW_STATUS_COLORS = { planned: '#888', completed: '#60a5fa', approved: '#4ade80' }
-const GOV_PRIORITY_LABELS = { low: 'Low', medium: 'Medium', high: 'High', critical: 'Critical' }
+const GOV_PRIORITY_LABELS = { get low() { return t('govl_prioLow') }, get medium() { return t('govl_prioMedium') }, get high() { return t('govl_prioHigh') }, get critical() { return t('govl_prioCritical') } }
 const GOV_PRIORITY_COLORS = { low: '#4ade80', medium: '#f0b429', high: '#fb923c', critical: '#f87171' }
-const GOV_ACTION_STATUS_LABELS = { open: 'Open', in_progress: 'In Progress', completed: 'Completed', cancelled: 'Cancelled' }
+const GOV_ACTION_STATUS_LABELS = { get open() { return t('govl_actOpen') }, get in_progress() { return t('govl_actProgress') }, get completed() { return t('govl_actCompleted') }, get cancelled() { return t('govl_actCancelled') } }
 const GOV_ACTION_STATUS_COLORS = { open: '#888', in_progress: '#60a5fa', completed: '#4ade80', cancelled: '#555' }
-const GOV_SOURCE_LABELS = { management_review: 'Management Review', internal_audit: 'Internal Audit', external_audit: 'External Audit', incident: 'Incident', other: 'Other' }
-const GOV_COMMITTEE_LABELS = { isms_committee: 'ISMS Committee', ciso_meeting: 'CISO Meeting', risk_committee: 'Risk Committee', management: 'Management', other: 'Other' }
+const GOV_SOURCE_LABELS = { get management_review() { return t('govl_srcMgmtReview') }, get internal_audit() { return t('govl_srcInternal') }, get external_audit() { return t('govl_srcExternal') }, get incident() { return t('govl_srcIncident') }, get other() { return t('govl_srcOther') } }
+const GOV_COMMITTEE_LABELS = { get isms_committee() { return t('govl_cmtIsms') }, get ciso_meeting() { return t('govl_cmtCiso') }, get risk_committee() { return t('govl_cmtRisk') }, get management() { return t('govl_cmtMgmt') }, get other() { return t('govl_cmtOther') } }
 
 function govBadge(label, color) {
   return `<span class="gov-badge" style="color:${color};border-color:${color}">${escHtml(label)}</span>`
@@ -11823,10 +13460,10 @@ async function renderGovActions(el) {
         ${Object.entries(GOV_PRIORITY_LABELS).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}
       </select>
       <select id="govActSourceFilter" onchange="filterGovActions()">
-        <option value="">All sources</option>
+        <option value="">${t('gov_allSources')}</option>
         ${Object.entries(GOV_SOURCE_LABELS).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}
       </select>
-      <input id="govActSearch" type="text" placeholder="Search…" oninput="filterGovActions()" style="flex:1;min-width:120px">
+      <input id="govActSearch" type="text" placeholder="${t('ui_searchPh')}" oninput="filterGovActions()" style="flex:1;min-width:120px">
       ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="openGovActionForm()"><i class="ph ph-plus"></i> ${t('gov_newAction')}</button>` : ''}
     </div>
     <div id="govActTableWrap"></div>
@@ -11927,7 +13564,7 @@ async function renderGovMeetings(el) {
 async function openGovReviewForm(id = null) {
   const el = dom('govTabContent')
   if (!el) return
-  el.innerHTML = '<p style="color:var(--text-subtle);padding:24px">Loading…</p>'
+  el.innerHTML = `<p style="color:var(--text-subtle);padding:24px">${t('ui_loading')}</p>`
 
   let review = {}
   if (id) {
@@ -11938,77 +13575,77 @@ async function openGovReviewForm(id = null) {
   el.innerHTML = `
     <div class="training-form-page">
       <div class="training-form-header">
-        <h3>${id ? 'Edit Management Review' : 'Create New Management Review'}</h3>
+        <h3>${id ? t('gov_editReview') : t('gov_newReview')}</h3>
       </div>
       <div class="training-form-body">
-        <div class="gov-section-title">Basic Data</div>
-        <label class="form-label">Title *</label>
+        <div class="gov-section-title">${t('ui_basicData')}</div>
+        <label class="form-label">${t('col_title')} *</label>
         <input id="grTitle" class="input" value="${escHtml(review.title||'')}" placeholder="e.g. Management Review 2025">
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:8px">
           <div>
-            <label class="form-label">Type</label>
+            <label class="form-label">${t('col_type')}</label>
             <select id="grType" class="select">
-              <option value="annual" ${review.type==='annual'?'selected':''}>Annual</option>
-              <option value="interim" ${review.type==='interim'?'selected':''}>Interim Review</option>
-              <option value="extraordinary" ${review.type==='extraordinary'?'selected':''}>Extraordinary</option>
+              <option value="annual" ${review.type==='annual'?'selected':''}>${t('govl_typeAnnual')}</option>
+              <option value="interim" ${review.type==='interim'?'selected':''}>${t('govl_typeInterim')}</option>
+              <option value="extraordinary" ${review.type==='extraordinary'?'selected':''}>${t('govl_typeExtra')}</option>
             </select>
           </div>
           <div>
-            <label class="form-label">Date</label>
+            <label class="form-label">${t('ui_date')}</label>
             <input id="grDate" type="date" class="input" value="${review.date||''}">
           </div>
           <div>
-            <label class="form-label">Next Review</label>
+            <label class="form-label">${t('gov_nextReview')}</label>
             <input id="grNextDate" type="date" class="input" value="${review.nextReviewDate||''}">
           </div>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px">
           <div>
-            <label class="form-label">Status</label>
+            <label class="form-label">${t('col_status')}</label>
             <select id="grStatus" class="select">
-              <option value="planned" ${review.status==='planned'?'selected':''}>Planned</option>
-              <option value="completed" ${review.status==='completed'?'selected':''}>Completed</option>
-              <option value="approved" ${review.status==='approved'?'selected':''}>Approved</option>
+              <option value="planned" ${review.status==='planned'?'selected':''}>${t('govl_statPlanned')}</option>
+              <option value="completed" ${review.status==='completed'?'selected':''}>${t('govl_statCompleted')}</option>
+              <option value="approved" ${review.status==='approved'?'selected':''}>${t('govl_statApproved')}</option>
             </select>
           </div>
           <div>
-            <label class="form-label">Chair</label>
+            <label class="form-label">${t('ui_chair')}</label>
             <input id="grChair" class="input" value="${escHtml(review.chair||'')}" placeholder="e.g. Dr. Smith (CEO)">
           </div>
         </div>
-        <label class="form-label" style="margin-top:8px">Participants (comma-separated)</label>
+        <label class="form-label" style="margin-top:8px">${t('ui_participantsCsv')}</label>
         <textarea id="grParticipants" class="input" rows="2">${escHtml(review.participants||'')}</textarea>
 
-        <div class="gov-section-title">Inputs (ISO 27001 Cl. 9.3.2)</div>
+        <div class="gov-section-title">${t('gov_inputsIso')}</div>
         <div class="gov-inputs-grid">
-          <div><label>Audit results</label><textarea id="grInputAudit" class="input" rows="3">${escHtml(review.inputAuditResults||'')}</textarea></div>
-          <div><label>Stakeholder feedback</label><textarea id="grInputStakeholder" class="input" rows="3">${escHtml(review.inputStakeholderFeedback||'')}</textarea></div>
-          <div><label>Performance / KPI status</label><textarea id="grInputPerf" class="input" rows="3">${escHtml(review.inputPerformance||'')}</textarea></div>
-          <div><label>Nonconformities</label><textarea id="grInputNc" class="input" rows="3">${escHtml(review.inputNonconformities||'')}</textarea></div>
-          <div><label>Status of previous actions</label><textarea id="grInputPrev" class="input" rows="3">${escHtml(review.inputPreviousActions||'')}</textarea></div>
-          <div><label>Risks and opportunities</label><textarea id="grInputRisks" class="input" rows="3">${escHtml(review.inputRisksOpportunities||'')}</textarea></div>
-          <div><label>External changes</label><textarea id="grInputExt" class="input" rows="3">${escHtml(review.inputExternalChanges||'')}</textarea></div>
+          <div><label>${t('gov_auditResults')}</label><textarea id="grInputAudit" class="input" rows="3">${escHtml(review.inputAuditResults||'')}</textarea></div>
+          <div><label>${t('gov_stakeholderFeedback')}</label><textarea id="grInputStakeholder" class="input" rows="3">${escHtml(review.inputStakeholderFeedback||'')}</textarea></div>
+          <div><label>${t('gov_kpiStatus')}</label><textarea id="grInputPerf" class="input" rows="3">${escHtml(review.inputPerformance||'')}</textarea></div>
+          <div><label>${t('gov_nonconformities')}</label><textarea id="grInputNc" class="input" rows="3">${escHtml(review.inputNonconformities||'')}</textarea></div>
+          <div><label>${t('gov_prevActionsStatus')}</label><textarea id="grInputPrev" class="input" rows="3">${escHtml(review.inputPreviousActions||'')}</textarea></div>
+          <div><label>${t('gov_risksOpportunities')}</label><textarea id="grInputRisks" class="input" rows="3">${escHtml(review.inputRisksOpportunities||'')}</textarea></div>
+          <div><label>${t('gov_externalChanges')}</label><textarea id="grInputExt" class="input" rows="3">${escHtml(review.inputExternalChanges||'')}</textarea></div>
         </div>
 
-        <div class="gov-section-title">Outputs / Decisions (ISO 27001 Cl. 9.3.3)</div>
-        <label class="form-label">Decisions</label>
+        <div class="gov-section-title">${t('gov_outputsIso')}</div>
+        <label class="form-label">${t('gov_decisions')}</label>
         <textarea id="grDecisions" class="input" rows="4">${escHtml(review.decisions||'')}</textarea>
-        <label class="form-label" style="margin-top:8px">Improvement actions</label>
+        <label class="form-label" style="margin-top:8px">${t('gov_improvementActions')}</label>
         <textarea id="grImprovements" class="input" rows="3">${escHtml(review.improvements||'')}</textarea>
-        <label class="form-label" style="margin-top:8px">Resource needs</label>
+        <label class="form-label" style="margin-top:8px">${t('gov_resourceNeeds')}</label>
         <textarea id="grResourceNeeds" class="input" rows="2">${escHtml(review.resourceNeeds||'')}</textarea>
 
-        <div class="gov-section-title">Notes</div>
+        <div class="gov-section-title">${t('ui_notes')}</div>
         <textarea id="grNotes" class="input" rows="3">${escHtml(review.notes||'')}</textarea>
 
         ${renderLinksBlock('gr', review.linkedControls||[], review.linkedPolicies||[])}
 
-        ${id ? `<div class="gov-section-title" style="margin-top:16px">Documents &amp; Attachments</div>
+        ${id ? `<div class="gov-section-title" style="margin-top:16px">${t('ui_docsAttachments')}</div>
         <div id="govReviewAttachPanel"></div>` : ''}
 
         <div style="display:flex;gap:8px;margin-top:16px">
-          <button class="btn btn-primary" onclick="saveGovReview(${id?`'${id}'`:'null'})"><i class="ph ph-floppy-disk"></i> Save</button>
-          <button class="btn btn-secondary" onclick="switchGovTab('reviews')">Cancel</button>
+          <button class="btn btn-primary" onclick="saveGovReview(${id?`'${id}'`:'null'})"><i class="ph ph-floppy-disk"></i> ${t('ui_save')}</button>
+          <button class="btn btn-secondary" onclick="switchGovTab('reviews')">${t('ui_cancel')}</button>
         </div>
       </div>
     </div>
@@ -12061,7 +13698,7 @@ async function deleteGovReview(id) {
 async function openGovActionForm(id = null) {
   const el = dom('govTabContent')
   if (!el) return
-  el.innerHTML = '<p style="color:var(--text-subtle);padding:24px">Loading…</p>'
+  el.innerHTML = `<p style="color:var(--text-subtle);padding:24px">${t('ui_loading')}</p>`
 
   let action = {}
   if (id) {
@@ -12072,70 +13709,70 @@ async function openGovActionForm(id = null) {
   el.innerHTML = `
     <div class="training-form-page">
       <div class="training-form-header">
-        <h3>${id ? 'Edit Action' : 'Create New Action'}</h3>
+        <h3>${id ? t('gov_editAction') : t('gov_newAction')}</h3>
       </div>
       <div class="training-form-body">
-        <div class="gov-section-title">Basic Data</div>
-        <label class="form-label">Title *</label>
+        <div class="gov-section-title">${t('ui_basicData')}</div>
+        <label class="form-label">${t('col_title')} *</label>
         <input id="gaTitle" class="input" value="${escHtml(action.title||'')}" placeholder="e.g. Penetration test production network">
-        <label class="form-label" style="margin-top:8px">Description</label>
+        <label class="form-label" style="margin-top:8px">${t('ui_description')}</label>
         <textarea id="gaDesc" class="input" rows="3">${escHtml(action.description||'')}</textarea>
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:8px">
           <div>
-            <label class="form-label">Source</label>
+            <label class="form-label">${t('ui_source')}</label>
             <select id="gaSource" class="select">
               ${Object.entries(GOV_SOURCE_LABELS).map(([v,l])=>`<option value="${v}" ${action.source===v?'selected':''}>${l}</option>`).join('')}
             </select>
           </div>
           <div>
-            <label class="form-label">Priority</label>
+            <label class="form-label">${t('ui_priority')}</label>
             <select id="gaPrio" class="select">
               ${Object.entries(GOV_PRIORITY_LABELS).map(([v,l])=>`<option value="${v}" ${action.priority===v?'selected':''}>${l}</option>`).join('')}
             </select>
           </div>
           <div>
-            <label class="form-label">Status</label>
+            <label class="form-label">${t('col_status')}</label>
             <select id="gaStatus" class="select">
               ${Object.entries(GOV_ACTION_STATUS_LABELS).map(([v,l])=>`<option value="${v}" ${action.status===v?'selected':''}>${l}</option>`).join('')}
             </select>
           </div>
         </div>
-        <label class="form-label" style="margin-top:8px">Source reference (audit finding, incident ID etc.)</label>
+        <label class="form-label" style="margin-top:8px">${t('gov_sourceRefPh')}</label>
         <input id="gaSourceRef" class="input" value="${escHtml(action.sourceRef||'')}" placeholder="e.g. Finding A-2024-007">
 
-        <div class="gov-section-title">Responsibility</div>
+        <div class="gov-section-title">${t('gov_responsibility')}</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
           <div>
-            <label class="form-label">Owner</label>
-            <input id="gaOwner" class="input" value="${escHtml(action.owner||'')}" placeholder="Name">
+            <label class="form-label">${t('ui_owner')}</label>
+            <input id="gaOwner" class="input" value="${escHtml(action.owner||'')}" placeholder="${t('ui_namePh')}">
           </div>
           <div>
-            <label class="form-label">E-Mail</label>
+            <label class="form-label">${t('ui_email')}</label>
             <input id="gaOwnerEmail" type="email" class="input" value="${escHtml(action.ownerEmail||'')}" placeholder="name@example.com">
           </div>
           <div>
-            <label class="form-label">Due date</label>
+            <label class="form-label">${t('ui_dueDate')}</label>
             <input id="gaDue" type="date" class="input" value="${action.dueDate||''}">
           </div>
           <div>
-            <label class="form-label">Completed on</label>
+            <label class="form-label">${t('ui_completedOn')}</label>
             <input id="gaCompleted" type="date" class="input" value="${action.completedDate||''}">
           </div>
         </div>
-        <label class="form-label" style="margin-top:8px">Progress (0–100 %)</label>
+        <label class="form-label" style="margin-top:8px">${t('gov_progress')}</label>
         <input id="gaProgress" type="number" min="0" max="100" class="input" value="${action.progress||0}" style="width:120px">
 
-        <div class="gov-section-title">Notes</div>
+        <div class="gov-section-title">${t('ui_notes')}</div>
         <textarea id="gaNotes" class="input" rows="3">${escHtml(action.notes||'')}</textarea>
 
         ${renderLinksBlock('ga', action.linkedControls||[], action.linkedPolicies||[])}
 
-        ${id ? `<div class="gov-section-title" style="margin-top:16px">Documents &amp; Attachments</div>
+        ${id ? `<div class="gov-section-title" style="margin-top:16px">${t('ui_docsAttachments')}</div>
         <div id="govActionAttachPanel"></div>` : ''}
 
         <div style="display:flex;gap:8px;margin-top:16px">
-          <button class="btn btn-primary" onclick="saveGovAction(${id?`'${id}'`:'null'})"><i class="ph ph-floppy-disk"></i> Save</button>
-          <button class="btn btn-secondary" onclick="switchGovTab('actions')">Cancel</button>
+          <button class="btn btn-primary" onclick="saveGovAction(${id?`'${id}'`:'null'})"><i class="ph ph-floppy-disk"></i> ${t('ui_save')}</button>
+          <button class="btn btn-secondary" onclick="switchGovTab('actions')">${t('ui_cancel')}</button>
         </div>
       </div>
     </div>
@@ -12182,7 +13819,7 @@ async function deleteGovAction(id) {
 async function openGovMeetingForm(id = null) {
   const el = dom('govTabContent')
   if (!el) return
-  el.innerHTML = '<p style="color:var(--text-subtle);padding:24px">Loading…</p>'
+  el.innerHTML = `<p style="color:var(--text-subtle);padding:24px">${t('ui_loading')}</p>`
 
   let meeting = {}
   if (id) {
@@ -12193,72 +13830,72 @@ async function openGovMeetingForm(id = null) {
   el.innerHTML = `
     <div class="training-form-page">
       <div class="training-form-header">
-        <h3>${id ? 'Edit Meeting Minutes' : 'Create New Meeting Minutes'}</h3>
+        <h3>${id ? t('gov_editMeeting') : t('gov_newMeeting')}</h3>
       </div>
       <div class="training-form-body">
-        <div class="gov-section-title">Basic Data</div>
-        <label class="form-label">Title *</label>
+        <div class="gov-section-title">${t('ui_basicData')}</div>
+        <label class="form-label">${t('col_title')} *</label>
         <input id="gmTitle" class="input" value="${escHtml(meeting.title||'')}" placeholder="e.g. ISMS Committee Q1/2025">
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:8px">
           <div>
-            <label class="form-label">Committee</label>
+            <label class="form-label">${t('gov_committee')}</label>
             <select id="gmCommittee" class="select">
               ${Object.entries(GOV_COMMITTEE_LABELS).map(([v,l])=>`<option value="${v}" ${meeting.committee===v?'selected':''}>${l}</option>`).join('')}
             </select>
           </div>
           <div>
-            <label class="form-label">Date</label>
+            <label class="form-label">${t('ui_date')}</label>
             <input id="gmDate" type="date" class="input" value="${meeting.date||''}">
           </div>
           <div>
-            <label class="form-label">Next meeting</label>
+            <label class="form-label">${t('gov_nextMeeting')}</label>
             <input id="gmNextDate" type="date" class="input" value="${meeting.nextMeetingDate||''}">
           </div>
         </div>
-        <label class="form-label" style="margin-top:8px">Location / Room</label>
+        <label class="form-label" style="margin-top:8px">${t('ui_location')}</label>
         <input id="gmLocation" class="input" value="${escHtml(meeting.location||'')}" placeholder="e.g. Conference room 1">
 
-        <div class="gov-section-title">Participants</div>
+        <div class="gov-section-title">${t('ui_participants')}</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
           <div>
-            <label class="form-label">Chair</label>
-            <input id="gmChair" class="input" value="${escHtml(meeting.chair||'')}" placeholder="Name (Role)">
+            <label class="form-label">${t('ui_chair')}</label>
+            <input id="gmChair" class="input" value="${escHtml(meeting.chair||'')}" placeholder="${t('gov_chairRolePh')}">
           </div>
           <div>
-            <label class="form-label">Secretary</label>
-            <input id="gmSecretary" class="input" value="${escHtml(meeting.secretary||'')}" placeholder="Name">
+            <label class="form-label">${t('gov_secretary')}</label>
+            <input id="gmSecretary" class="input" value="${escHtml(meeting.secretary||'')}" placeholder="${t('ui_namePh')}">
           </div>
         </div>
-        <label class="form-label" style="margin-top:8px">Participants (comma-separated)</label>
+        <label class="form-label" style="margin-top:8px">${t('ui_participantsCsv')}</label>
         <textarea id="gmParticipants" class="input" rows="2">${escHtml(meeting.participants||'')}</textarea>
 
-        <div class="gov-section-title">Minutes</div>
-        <label class="form-label">Agenda (one item per line)</label>
+        <div class="gov-section-title">${t('gov_minutes')}</div>
+        <label class="form-label">${t('gov_agendaPh')}</label>
         <textarea id="gmAgenda" class="input" rows="5">${escHtml(meeting.agenda||'')}</textarea>
-        <label class="form-label" style="margin-top:8px">Decisions / Outcomes</label>
+        <label class="form-label" style="margin-top:8px">${t('gov_decisionsOutcomes')}</label>
         <textarea id="gmDecisions" class="input" rows="5">${escHtml(meeting.decisions||'')}</textarea>
 
-        <div class="gov-section-title">Approval</div>
+        <div class="gov-section-title">${t('gov_approval')}</div>
         <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">
           <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
             <input id="gmApproved" type="checkbox" ${meeting.approved?'checked':''}>
-            <span>Minutes approved</span>
+            <span>${t('gov_minutesApproved')}</span>
           </label>
         </div>
-        <label class="form-label">Approved by</label>
-        <input id="gmApprovedBy" class="input" value="${escHtml(meeting.approvedBy||'')}" placeholder="Name">
+        <label class="form-label">${t('ui_approvedBy')}</label>
+        <input id="gmApprovedBy" class="input" value="${escHtml(meeting.approvedBy||'')}" placeholder="${t('ui_namePh')}">
 
-        <div class="gov-section-title">Notes</div>
+        <div class="gov-section-title">${t('ui_notes')}</div>
         <textarea id="gmNotes" class="input" rows="3">${escHtml(meeting.notes||'')}</textarea>
 
         ${renderLinksBlock('gm', meeting.linkedControls||[], meeting.linkedPolicies||[])}
 
-        ${id ? `<div class="gov-section-title" style="margin-top:16px">Documents &amp; Attachments</div>
+        ${id ? `<div class="gov-section-title" style="margin-top:16px">${t('ui_docsAttachments')}</div>
         <div id="govMeetingAttachPanel"></div>` : ''}
 
         <div style="display:flex;gap:8px;margin-top:16px">
-          <button class="btn btn-primary" onclick="saveGovMeeting(${id?`'${id}'`:'null'})"><i class="ph ph-floppy-disk"></i> Save</button>
-          <button class="btn btn-secondary" onclick="switchGovTab('meetings')">Cancel</button>
+          <button class="btn btn-primary" onclick="saveGovMeeting(${id?`'${id}'`:'null'})"><i class="ph ph-floppy-disk"></i> ${t('ui_save')}</button>
+          <button class="btn btn-secondary" onclick="switchGovTab('meetings')">${t('ui_cancel')}</button>
         </div>
       </div>
     </div>
@@ -12309,11 +13946,11 @@ async function deleteGovMeeting(id) {
 
 let _bcmTab = 'bia'
 
-const BCM_CRIT_LABELS = { critical:'Critical', high:'High', medium:'Medium', low:'Low' }
-const BCM_STATUS_LABELS = { draft:'Draft', reviewed:'Reviewed', approved:'Approved', tested:'Tested', review:'Under Review' }
-const BCM_PLAN_TYPE_LABELS = { bcp:'BCP', drp:'DRP', itp:'ITP', crisis_communication:'Crisis Communication' }
-const BCM_RESULT_LABELS = { pass:'Pass', fail:'Fail', partial:'Partial', planned:'Planned', not_tested:'Not Tested' }
-const BCM_EXERCISE_TYPE_LABELS = { tabletop:'Tabletop', simulation:'Simulation', full_drill:'Full Drill', walkthrough:'Walkthrough' }
+const BCM_CRIT_LABELS = { get critical() { return t('bcml_critCritical') }, get high() { return t('bcml_critHigh') }, get medium() { return t('bcml_critMedium') }, get low() { return t('bcml_critLow') } }
+const BCM_STATUS_LABELS = { get draft() { return t('bcml_statDraft') }, get reviewed() { return t('bcml_statReviewed') }, get approved() { return t('bcml_statApproved') }, get tested() { return t('bcml_statTested') }, get review() { return t('bcml_statInReview') } }
+const BCM_PLAN_TYPE_LABELS = { get bcp() { return t('bcml_planBcp') }, get drp() { return t('bcml_planDrp') }, get itp() { return t('bcml_planItp') }, get crisis_communication() { return t('bcml_planCrisis') } }
+const BCM_RESULT_LABELS = { get pass() { return t('bcml_resPass') }, get fail() { return t('bcml_resFail') }, get partial() { return t('bcml_resPartial') }, get planned() { return t('bcml_resPlanned') }, get not_tested() { return t('bcml_resNotTested') } }
+const BCM_EXERCISE_TYPE_LABELS = { get tabletop() { return t('bcml_exTabletop') }, get simulation() { return t('bcml_exSimulation') }, get full_drill() { return t('bcml_exFullDrill') }, get walkthrough() { return t('bcml_exWalkthrough') } }
 
 function bcmCritBadge(v) {
   return `<span class="bcm-badge ${v}">${BCM_CRIT_LABELS[v] || v}</span>`
@@ -12374,7 +14011,7 @@ async function switchBcmTab(tab) {
   _bcmTab = tab
   const el = dom('bcmTabContent')
   if (!el) return
-  el.innerHTML = '<p class="report-loading">Loading…</p>'
+  el.innerHTML = `<p class="report-loading">${t('ui_loading')}</p>`
   if (tab === 'bia')       await renderBcmBia(el)
   if (tab === 'plans')     await renderBcmPlans(el)
   if (tab === 'exercises') await renderBcmExercises(el)
@@ -12404,9 +14041,9 @@ async function renderBcmBia(el) {
     return `
       <table class="bcm-table">
         <thead><tr>
-          <th>Process</th><th>Responsible</th><th>Department</th>
-          <th>Criticality</th><th>RTO (h)</th><th>RPO (h)</th>
-          <th>Status</th><th>Actions</th>
+          <th>${t('bcm_process')}</th><th>${t('bcm_responsible')}</th><th>${t('bcm_department')}</th>
+          <th>${t('assets_criticality')}</th><th>${t('bcm_rtoShort')}</th><th>${t('bcm_rpoShort')}</th>
+          <th>${t('col_status')}</th><th>${t('ui_actions')}</th>
         </tr></thead>
         <tbody>
           ${rows.length ? rows.map(b => `
@@ -12430,7 +14067,7 @@ async function renderBcmBia(el) {
 
   el.innerHTML = `
     <div class="bcm-filter-bar">
-      ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="openBiaForm()"><i class="ph ph-plus"></i> New BIA</button>` : ''}
+      ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="openBiaForm()"><i class="ph ph-plus"></i> ${t('bcm_newBia')}</button>` : ''}
       <select id="bcmBiaCrit" class="select" style="max-width:150px">
         <option value="">${t('assets_allCrit')}</option>
         ${Object.entries(BCM_CRIT_LABELS).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}
@@ -12472,38 +14109,38 @@ async function openBiaForm(id = null) {
     <div class="training-form-page">
       <div class="training-form-header">
         <button class="btn btn-secondary btn-sm" onclick="switchBcmTab('bia')">
-          <i class="ph ph-arrow-left"></i> Back to BIA Register
+          <i class="ph ph-arrow-left"></i> ${t('ui_backToBiaRegister')}
         </button>
         <h3 class="training-form-title">
           <i class="ph ph-clipboard-text"></i>
-          ${isEdit ? 'Edit BIA' : 'New BIA'}
+          ${isEdit ? t('bcm_editBia') : t('bcm_newBia')}
         </h3>
       </div>
       <div class="training-form-body">
         <div class="training-form-section">
           <div class="form-group">
-            <label class="form-label">Process / System <span class="form-required">*</span></label>
-            <input id="biaTitle" class="form-input" value="${escHtml(item?.title||'')}" placeholder="Business process or system name">
+            <label class="form-label">${t('bcm_processSystem')} <span class="form-required">*</span></label>
+            <input id="biaTitle" class="form-input" value="${escHtml(item?.title||'')}" placeholder="${t('bcm_processSystemPh')}">
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Process Owner</label>
-              <input id="biaOwner" class="form-input" value="${escHtml(item?.processOwner||'')}" placeholder="Name (role)">
+              <label class="form-label">${t('bcm_processOwner')}</label>
+              <input id="biaOwner" class="form-input" value="${escHtml(item?.processOwner||'')}" placeholder="${t('ui_nameRolePh')}">
             </div>
             <div class="form-group">
-              <label class="form-label">Department</label>
-              <input id="biaDept" class="form-input" value="${escHtml(item?.department||'')}" placeholder="e.g. IT, Production, HR">
+              <label class="form-label">${t('bcm_department')}</label>
+              <input id="biaDept" class="form-input" value="${escHtml(item?.department||'')}" placeholder="${t('bcm_deptPh')}">
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Criticality</label>
+              <label class="form-label">${t('assets_criticality')}</label>
               <select id="biaCrit" class="select">
                 ${Object.entries(BCM_CRIT_LABELS).map(([v,l])=>`<option value="${v}"${item?.criticality===v?' selected':''}>${l}</option>`).join('')}
               </select>
             </div>
             <div class="form-group">
-              <label class="form-label">Status</label>
+              <label class="form-label">${t('col_status')}</label>
               <select id="biaStatus" class="select">
                 ${Object.entries(BCM_STATUS_LABELS).map(([v,l])=>`<option value="${v}"${item?.status===v?' selected':''}>${l}</option>`).join('')}
               </select>
@@ -12511,61 +14148,61 @@ async function openBiaForm(id = null) {
           </div>
         </div>
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-timer"></i> Recovery Objectives</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-timer"></i> ${t('bcm_recoveryObjectives')}</h4>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">RTO – Recovery Time Objective (hours)</label>
-              <input id="biaRto" type="number" min="0" class="form-input" value="${item?.rto??''}" placeholder="e.g. 4">
+              <label class="form-label">${t('bcm_rtoFull')}</label>
+              <input id="biaRto" type="number" min="0" class="form-input" value="${item?.rto??''}" placeholder="${t('bcm_rtoPh')}">
             </div>
             <div class="form-group">
-              <label class="form-label">RPO – Recovery Point Objective (hours)</label>
-              <input id="biaRpo" type="number" min="0" class="form-input" value="${item?.rpo??''}" placeholder="e.g. 1">
+              <label class="form-label">${t('bcm_rpoFull')}</label>
+              <input id="biaRpo" type="number" min="0" class="form-input" value="${item?.rpo??''}" placeholder="${t('bcm_rpoPh')}">
             </div>
             <div class="form-group">
-              <label class="form-label">MTPD – Max. Tolerable Period of Disruption (hours)</label>
-              <input id="biaMtpd" type="number" min="0" class="form-input" value="${item?.mtpd??''}" placeholder="e.g. 8">
+              <label class="form-label">${t('bcm_mtpdFull')}</label>
+              <input id="biaMtpd" type="number" min="0" class="form-input" value="${item?.mtpd??''}" placeholder="${t('bcm_mtpdPh')}">
             </div>
           </div>
         </div>
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-link"></i> Dependencies &amp; Systems</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-link"></i> ${t('bcm_depsSystemsTitle')}</h4>
           <div class="form-group">
-            <label class="form-label">Dependencies (comma-separated)</label>
-            <textarea id="biaDeps" class="form-input" rows="2" placeholder="e.g. Network, Power, SAP">${escHtml((item?.dependencies||[]).join(', '))}</textarea>
+            <label class="form-label">${t('bcm_depsCsv')}</label>
+            <textarea id="biaDeps" class="form-input" rows="2" placeholder="${t('bcm_depsPh')}">${escHtml((item?.dependencies||[]).join(', '))}</textarea>
           </div>
           <div class="form-group">
-            <label class="form-label">Affected Systems (comma-separated)</label>
-            <textarea id="biaSystems" class="form-input" rows="2" placeholder="e.g. SAP S/4HANA, Oracle DB">${escHtml((item?.affectedSystems||[]).join(', '))}</textarea>
+            <label class="form-label">${t('bcm_affectedSystemsCsv')}</label>
+            <textarea id="biaSystems" class="form-input" rows="2" placeholder="${t('bcm_sysPh')}">${escHtml((item?.affectedSystems||[]).join(', '))}</textarea>
           </div>
         </div>
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-calendar"></i> Review</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-calendar"></i> ${t('ui_review')}</h4>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Last Review</label>
+              <label class="form-label">${t('ui_lastReview')}</label>
               <input id="biaReview" type="date" class="form-input" value="${item?.lastReviewDate||''}" style="color-scheme:dark">
             </div>
             <div class="form-group">
-              <label class="form-label">Entity</label>
+              <label class="form-label">${t('ui_entity')}</label>
               <select id="biaEntity" class="select">
-                <option value="">— No entity —</option>
+                <option value="">${t('ui_noEntity')}</option>
                 ${entities.map(e=>`<option value="${e.id}"${item?.entityId===e.id?' selected':''}>${escHtml(e.name)}</option>`).join('')}
               </select>
             </div>
           </div>
           <div class="form-group">
-            <label class="form-label">Notes / Remarks</label>
-            <textarea id="biaNotes" class="form-input" rows="3" placeholder="Additional notes on the BIA">${escHtml(item?.notes||'')}</textarea>
+            <label class="form-label">${t('bcm_notesRemarks')}</label>
+            <textarea id="biaNotes" class="form-input" rows="3" placeholder="${t('bcm_biaNotesPh')}">${escHtml(item?.notes||'')}</textarea>
           </div>
           ${renderLinksBlock('bia', item?.linkedControls||[], item?.linkedPolicies||[])}
         </div>
       </div>
-      ${id ? `<div style="padding:0 24px 16px"><div class="gov-section-title">Documents &amp; Attachments</div>
+      ${id ? `<div style="padding:0 24px 16px"><div class="gov-section-title">${t('ui_docsAttachments')}</div>
         <div id="bcmBiaAttachPanel"></div></div>` : ''}
       <div class="training-form-footer">
-        <button class="btn btn-secondary" onclick="switchBcmTab('bia')">Cancel</button>
+        <button class="btn btn-secondary" onclick="switchBcmTab('bia')">${t('ui_cancel')}</button>
         <button class="btn btn-primary" onclick="saveBia('${id||''}')">
-          <i class="ph ph-floppy-disk"></i> Save
+          <i class="ph ph-floppy-disk"></i> ${t('ui_save')}
         </button>
       </div>
     </div>
@@ -12637,9 +14274,9 @@ async function renderBcmPlans(el) {
     return `
       <table class="bcm-table">
         <thead><tr>
-          <th>Title</th><th>Type</th><th>Responsible</th>
-          <th>Status</th><th>Last Test</th>
-          <th>Next Test</th><th>Test Result</th><th>Actions</th>
+          <th>${t('col_title')}</th><th>${t('col_type')}</th><th>${t('bcm_responsible')}</th>
+          <th>${t('col_status')}</th><th>${t('bcm_lastTest')}</th>
+          <th>${t('bcm_nextTest')}</th><th>${t('bcm_testResult')}</th><th>${t('ui_actions')}</th>
         </tr></thead>
         <tbody>
           ${rows.length ? rows.map(p => {
@@ -12650,14 +14287,14 @@ async function renderBcmPlans(el) {
               <td>${escHtml(p.planOwner)}</td>
               <td>${bcmStatusBadge(p.status)}</td>
               <td>${p.lastTested||'—'}</td>
-              <td class="${overdue?'bcm-overdue':''}">${p.nextTest||'—'}${overdue?' <i class="ph ph-warning-circle" title="Overdue!"></i>':''}</td>
+              <td class="${overdue?'bcm-overdue':''}">${p.nextTest||'—'}${overdue?` <i class="ph ph-warning-circle" title="${escHtml(t('bcm_overdue'))}"></i>`:''}</td>
               <td>${bcmResultBadge(p.testResult)}</td>
               <td style="white-space:nowrap">
                 ${canEdit ? `<button class="btn btn-secondary btn-xs" onclick="openPlanForm('${p.id}')"><i class="ph ph-pencil"></i></button>` : ''}
                 ${isAdmin ? `<button class="btn btn-danger btn-xs" onclick="deletePlan('${p.id}')"><i class="ph ph-trash"></i></button>` : ''}
               </td>
             </tr>`
-          }).join('') : `<tr><td colspan="8" class="dash-empty">No plans found</td></tr>`}
+          }).join('') : `<tr><td colspan="8" class="dash-empty">${t('bcm_noPlansFound')}</td></tr>`}
         </tbody>
       </table>
     `
@@ -12665,9 +14302,9 @@ async function renderBcmPlans(el) {
 
   el.innerHTML = `
     <div class="bcm-filter-bar">
-      ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="openPlanForm()"><i class="ph ph-plus"></i> New Plan</button>` : ''}
+      ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="openPlanForm()"><i class="ph ph-plus"></i> ${t('bcm_newPlan')}</button>` : ''}
       <select id="bcmPlanType" class="select" style="max-width:180px">
-        <option value="">All Types</option>
+        <option value="">${t('ui_allTypes')}</option>
         ${Object.entries(BCM_PLAN_TYPE_LABELS).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}
       </select>
       <select id="bcmPlanStatus" class="select" style="max-width:160px">
@@ -12707,61 +14344,61 @@ async function openPlanForm(id = null) {
     <div class="training-form-page">
       <div class="training-form-header">
         <button class="btn btn-secondary btn-sm" onclick="switchBcmTab('plans')">
-          <i class="ph ph-arrow-left"></i> Back to Plans
+          <i class="ph ph-arrow-left"></i> ${t('ui_backToPlans')}
         </button>
         <h3 class="training-form-title">
           <i class="ph ph-file-doc"></i>
-          ${isEdit ? 'Edit Plan' : 'New Plan'}
+          ${isEdit ? t('bcm_editPlan') : t('bcm_newPlan')}
         </h3>
       </div>
       <div class="training-form-body">
         <div class="training-form-section">
           <div class="form-group">
-            <label class="form-label">Title <span class="form-required">*</span></label>
-            <input id="planTitle" class="form-input" value="${escHtml(item?.title||'')}" placeholder="Continuity plan title">
+            <label class="form-label">${t('col_title')} <span class="form-required">*</span></label>
+            <input id="planTitle" class="form-input" value="${escHtml(item?.title||'')}" placeholder="${t('bcm_planTitlePh')}">
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Type</label>
+              <label class="form-label">${t('col_type')}</label>
               <select id="planType" class="select">
                 ${Object.entries(BCM_PLAN_TYPE_LABELS).map(([v,l])=>`<option value="${v}"${item?.type===v?' selected':''}>${l}</option>`).join('')}
               </select>
             </div>
             <div class="form-group">
-              <label class="form-label">Status</label>
+              <label class="form-label">${t('col_status')}</label>
               <select id="planStatus" class="select">
                 ${Object.entries(BCM_STATUS_LABELS).map(([v,l])=>`<option value="${v}"${item?.status===v?' selected':''}>${l}</option>`).join('')}
               </select>
             </div>
             <div class="form-group">
-              <label class="form-label">Version</label>
-              <input id="planVersion" class="form-input" value="${escHtml(item?.version||'1.0')}" placeholder="e.g. 1.0">
+              <label class="form-label">${t('ui_version')}</label>
+              <input id="planVersion" class="form-input" value="${escHtml(item?.version||'1.0')}" placeholder="${t('bcm_versionPh')}">
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Scope</label>
-              <input id="planScope" class="form-input" value="${escHtml(item?.scope||'')}" placeholder="Affected systems / processes">
+              <label class="form-label">${t('bcm_scope')}</label>
+              <input id="planScope" class="form-input" value="${escHtml(item?.scope||'')}" placeholder="${t('bcm_scopePh')}">
             </div>
             <div class="form-group">
-              <label class="form-label">Plan Owner</label>
-              <input id="planOwner" class="form-input" value="${escHtml(item?.planOwner||'')}" placeholder="Name (role)">
+              <label class="form-label">${t('bcm_planOwner')}</label>
+              <input id="planOwner" class="form-input" value="${escHtml(item?.planOwner||'')}" placeholder="${t('ui_nameRolePh')}">
             </div>
           </div>
         </div>
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-calendar-check"></i> Tests</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-calendar-check"></i> ${t('bcm_tests')}</h4>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Last Test</label>
+              <label class="form-label">${t('bcm_lastTest')}</label>
               <input id="planLastTested" type="date" class="form-input" value="${item?.lastTested||''}" style="color-scheme:dark">
             </div>
             <div class="form-group">
-              <label class="form-label">Next Test</label>
+              <label class="form-label">${t('bcm_nextTest')}</label>
               <input id="planNextTest" type="date" class="form-input" value="${item?.nextTest||''}" style="color-scheme:dark">
             </div>
             <div class="form-group">
-              <label class="form-label">Test Result</label>
+              <label class="form-label">${t('bcm_testResult')}</label>
               <select id="planTestResult" class="select">
                 ${Object.entries(BCM_RESULT_LABELS).map(([v,l])=>`<option value="${v}"${item?.testResult===v?' selected':''}>${l}</option>`).join('')}
               </select>
@@ -12769,29 +14406,29 @@ async function openPlanForm(id = null) {
           </div>
         </div>
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-link"></i> Linked BIAs</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-link"></i> ${t('bcm_linkedBias')}</h4>
           <div class="form-group">
-            <label class="form-label">BIAs (multi-select with Ctrl/Cmd)</label>
+            <label class="form-label">${t('bcm_biasMultiSelect')}</label>
             <select id="planBias" class="select" multiple style="height:120px">
               ${biaList.map(b=>`<option value="${b.id}"${(item?.linkedBiaIds||[]).includes(b.id)?' selected':''}>${escHtml(b.title)} (${BCM_CRIT_LABELS[b.criticality]||b.criticality})</option>`).join('')}
             </select>
           </div>
         </div>
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-list-checks"></i> Actions &amp; Procedures</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-list-checks"></i> ${t('bcm_actionsProcedures')}</h4>
           <div class="form-group">
-            <label class="form-label">Emergency Procedures</label>
-            <textarea id="planProcs" class="form-input" rows="6" placeholder="Step-by-step instructions…">${escHtml(item?.procedures||'')}</textarea>
+            <label class="form-label">${t('bcm_emergencyProcs')}</label>
+            <textarea id="planProcs" class="form-input" rows="6" placeholder="${t('bcm_procsPh')}">${escHtml(item?.procedures||'')}</textarea>
           </div>
           ${renderLinksBlock('plan', item?.linkedControls||[], item?.linkedPolicies||[])}
         </div>
       </div>
-      ${id ? `<div style="padding:0 24px 16px"><div class="gov-section-title">Documents &amp; Attachments</div>
+      ${id ? `<div style="padding:0 24px 16px"><div class="gov-section-title">${t('ui_docsAttachments')}</div>
         <div id="bcmPlanAttachPanel"></div></div>` : ''}
       <div class="training-form-footer">
-        <button class="btn btn-secondary" onclick="switchBcmTab('plans')">Cancel</button>
+        <button class="btn btn-secondary" onclick="switchBcmTab('plans')">${t('ui_cancel')}</button>
         <button class="btn btn-primary" onclick="savePlan('${id||''}')">
-          <i class="ph ph-floppy-disk"></i> Save
+          <i class="ph ph-floppy-disk"></i> ${t('ui_save')}
         </button>
       </div>
     </div>
@@ -12853,12 +14490,12 @@ async function renderBcmExercises(el) {
 
   el.innerHTML = `
     <div class="bcm-filter-bar">
-      ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="openExerciseForm()"><i class="ph ph-plus"></i> New Exercise</button>` : ''}
+      ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="openExerciseForm()"><i class="ph ph-plus"></i> ${t('bcm_newExercise')}</button>` : ''}
     </div>
     <table class="bcm-table">
       <thead><tr>
-        <th>Title</th><th>Type</th><th>Date</th><th>Conductor</th>
-        <th>Result</th><th>Linked Plan</th><th>Actions</th>
+        <th>${t('col_title')}</th><th>${t('col_type')}</th><th>${t('ui_date')}</th><th>${t('bcm_conductor')}</th>
+        <th>${t('bcm_result')}</th><th>${t('bcm_linkedPlan')}</th><th>${t('ui_actions')}</th>
       </tr></thead>
       <tbody>
         ${list.length ? list.map(e => `
@@ -12873,7 +14510,7 @@ async function renderBcmExercises(el) {
               ${canEdit ? `<button class="btn btn-secondary btn-xs" onclick="openExerciseForm('${e.id}')"><i class="ph ph-pencil"></i></button>` : ''}
               ${isAdmin ? `<button class="btn btn-danger btn-xs" onclick="deleteExercise('${e.id}')"><i class="ph ph-trash"></i></button>` : ''}
             </td>
-          </tr>`).join('') : `<tr><td colspan="7" class="dash-empty">No exercises found</td></tr>`}
+          </tr>`).join('') : `<tr><td colspan="7" class="dash-empty">${t('bcm_noExercisesFound')}</td></tr>`}
       </tbody>
     </table>
   `
@@ -12898,32 +14535,32 @@ async function openExerciseForm(id = null) {
     <div class="training-form-page">
       <div class="training-form-header">
         <button class="btn btn-secondary btn-sm" onclick="switchBcmTab('exercises')">
-          <i class="ph ph-arrow-left"></i> Back to Exercises
+          <i class="ph ph-arrow-left"></i> ${t('ui_backToExercises')}
         </button>
         <h3 class="training-form-title">
           <i class="ph ph-flag-checkered"></i>
-          ${isEdit ? 'Edit Exercise' : 'New Exercise'}
+          ${isEdit ? t('bcm_editExercise') : t('bcm_newExercise')}
         </h3>
       </div>
       <div class="training-form-body">
         <div class="training-form-section">
           <div class="form-group">
-            <label class="form-label">Title <span class="form-required">*</span></label>
-            <input id="exTitle" class="form-input" value="${escHtml(item?.title||'')}" placeholder="Exercise title">
+            <label class="form-label">${t('col_title')} <span class="form-required">*</span></label>
+            <input id="exTitle" class="form-input" value="${escHtml(item?.title||'')}" placeholder="${t('bcm_exerciseTitlePh')}">
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Exercise Type</label>
+              <label class="form-label">${t('bcm_exerciseType')}</label>
               <select id="exType" class="select">
                 ${Object.entries(BCM_EXERCISE_TYPE_LABELS).map(([v,l])=>`<option value="${v}"${item?.type===v?' selected':''}>${l}</option>`).join('')}
               </select>
             </div>
             <div class="form-group">
-              <label class="form-label">Date</label>
+              <label class="form-label">${t('ui_date')}</label>
               <input id="exDate" type="date" class="form-input" value="${item?.date||''}" style="color-scheme:dark">
             </div>
             <div class="form-group">
-              <label class="form-label">Result</label>
+              <label class="form-label">${t('bcm_result')}</label>
               <select id="exResult" class="select">
                 ${Object.entries(BCM_RESULT_LABELS).map(([v,l])=>`<option value="${v}"${item?.result===v?' selected':''}>${l}</option>`).join('')}
               </select>
@@ -12931,45 +14568,45 @@ async function openExerciseForm(id = null) {
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Conductor</label>
-              <input id="exConductor" class="form-input" value="${escHtml(item?.conductor||'')}" placeholder="Name (Role)">
+              <label class="form-label">${t('bcm_conductor')}</label>
+              <input id="exConductor" class="form-input" value="${escHtml(item?.conductor||'')}" placeholder="${t('bcm_conductorPh')}">
             </div>
             <div class="form-group">
-              <label class="form-label">Linked Plan</label>
+              <label class="form-label">${t('bcm_linkedPlan')}</label>
               <select id="exPlan" class="select">
-                <option value="">— No Plan —</option>
+                <option value="">${t('bcm_noPlan')}</option>
                 ${plans.map(p=>`<option value="${p.id}"${item?.linkedPlanId===p.id?' selected':''}>${escHtml(p.title)}</option>`).join('')}
               </select>
             </div>
           </div>
           <div class="form-group">
-            <label class="form-label">Participants (comma-separated)</label>
-            <textarea id="exParticipants" class="form-input" rows="2" placeholder="e.g. CISO, CIO, HR Manager">${escHtml((item?.participants||[]).join(', '))}</textarea>
+            <label class="form-label">${t('ui_participantsCsv')}</label>
+            <textarea id="exParticipants" class="form-input" rows="2" placeholder="${t('bcm_participantsPh')}">${escHtml((item?.participants||[]).join(', '))}</textarea>
           </div>
         </div>
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-note-pencil"></i> Results & Follow-up</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-note-pencil"></i> ${t('bcm_resultsFollowup')}</h4>
           <div class="form-group">
-            <label class="form-label">Findings</label>
-            <textarea id="exFindings" class="form-input" rows="4" placeholder="What was observed?">${escHtml(item?.findings||'')}</textarea>
+            <label class="form-label">${t('bcm_findings')}</label>
+            <textarea id="exFindings" class="form-input" rows="4" placeholder="${t('bcm_findingsPh')}">${escHtml(item?.findings||'')}</textarea>
           </div>
           <div class="form-group">
-            <label class="form-label">Actions</label>
-            <textarea id="exActions" class="form-input" rows="3" placeholder="Derived actions with due dates">${escHtml(item?.actions||'')}</textarea>
+            <label class="form-label">${t('ui_actions')}</label>
+            <textarea id="exActions" class="form-input" rows="3" placeholder="${t('bcm_actionsPh')}">${escHtml(item?.actions||'')}</textarea>
           </div>
           <div class="form-group">
-            <label class="form-label">Next Exercise</label>
+            <label class="form-label">${t('bcm_nextExercise')}</label>
             <input id="exNext" type="date" class="form-input" value="${item?.nextExercise||''}" style="color-scheme:dark">
           </div>
           ${renderLinksBlock('ex', item?.linkedControls||[], item?.linkedPolicies||[])}
         </div>
       </div>
-      ${id ? `<div style="padding:0 24px 16px"><div class="gov-section-title">Documents & Attachments</div>
+      ${id ? `<div style="padding:0 24px 16px"><div class="gov-section-title">${t('ui_docsAttachments')}</div>
         <div id="bcmExerciseAttachPanel"></div></div>` : ''}
       <div class="training-form-footer">
-        <button class="btn btn-secondary" onclick="switchBcmTab('exercises')">Cancel</button>
+        <button class="btn btn-secondary" onclick="switchBcmTab('exercises')">${t('ui_cancel')}</button>
         <button class="btn btn-primary" onclick="saveExercise('${id||''}')">
-          <i class="ph ph-floppy-disk"></i> Save
+          <i class="ph ph-floppy-disk"></i> ${t('ui_save')}
         </button>
       </div>
     </div>
@@ -13019,25 +14656,25 @@ async function deleteExercise(id) {
 let _suppliersTab = 'list'
 
 const SUP_TYPE_LABELS = {
-  software:    'Software',
-  hardware:    'Hardware',
-  service:     'Service',
-  cloud:       'Cloud',
-  consulting:  'Consulting',
-  other:       'Other',
+  get software()   { return t('supl_typeSoftware') },
+  get hardware()   { return t('supl_typeHardware') },
+  get service()    { return t('supl_typeService') },
+  get cloud()      { return t('supl_typeCloud') },
+  get consulting() { return t('supl_typeConsulting') },
+  get other()      { return t('supl_typeOther') },
 }
-const SUP_CRIT_LABELS = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' }
+const SUP_CRIT_LABELS = { get critical() { return t('supl_critCritical') }, get high() { return t('supl_critHigh') }, get medium() { return t('supl_critMedium') }, get low() { return t('supl_critLow') } }
 const SUP_STATUS_LABELS = {
-  active:       'Active',
-  under_review: 'Under Review',
-  inactive:     'Inactive',
-  terminated:   'Terminated',
+  get active()       { return t('supl_statActive') },
+  get under_review() { return t('bcml_statInReview') },
+  get inactive()     { return t('supl_statInactive') },
+  get terminated()   { return t('supl_statTerminated') },
 }
 const SUP_AUDIT_LABELS = {
-  passed:        'Passed',
-  failed:        'Failed',
-  pending:       'Pending',
-  not_scheduled: 'Not Scheduled',
+  get passed()        { return t('supl_audPassed') },
+  get failed()        { return t('supl_audFailed') },
+  get pending()       { return t('supl_audPending') },
+  get not_scheduled() { return t('supl_audNotSched') },
 }
 
 function _supplierCritColor(c) {
@@ -13051,6 +14688,44 @@ function supCritBadge(v) {
 function supStatusBadge(v) {
   const cls = { active: 'var(--success-text,#4ade80)', under_review: 'var(--warning-text,#f0b429)', inactive: 'var(--text-subtle)', terminated: 'var(--danger-text,#f87171)' }
   return `<span style="display:inline-block;padding:2px 7px;border-radius:3px;font-size:.75rem;font-weight:600;color:${cls[v]||'var(--text-subtle)'};">${SUP_STATUS_LABELS[v] || v}</span>`
+}
+
+// ── Lieferanten-Schnelltriage (#63) ──
+const SUP_TRIAGE_LEVEL_LABELS = {
+  get low()        { return t('supl_triageLevelLow') },
+  get medium()     { return t('supl_triageLevelMedium') },
+  get high()       { return t('supl_triageLevelHigh') },
+  get unassessed() { return t('supl_triageLevelUnassessed') },
+}
+const SUP_TRIAGE_PII_LABELS = {
+  get none()     { return t('supl_triagePiiNone') },
+  get personal() { return t('supl_triagePiiPersonal') },
+  get special()  { return t('supl_triagePiiSpecial') },
+}
+const SUP_TRIAGE_SOC2_LABELS = {
+  get in_place()     { return t('supl_triageSoc2InPlace') },
+  get na()           { return t('supl_triageSoc2Na') },
+  get partial()      { return t('supl_triageSoc2Partial') },
+  get not_available(){ return t('supl_triageSoc2NotAvail') },
+}
+const SUP_TRIAGE_ISO_LABELS = {
+  get in_place() { return t('supl_triageIsoInPlace') },
+  get partial()  { return t('supl_triageIsoPartial') },
+  get none()     { return t('supl_triageIsoNone') },
+}
+
+function _supplierTriageColor(level) {
+  const map = { high: 'var(--color-R400,#de350b)', medium: 'var(--color-Y400,#f0b429)', low: 'var(--color-G400,#4ade80)', unassessed: 'var(--text-subtle)' }
+  return map[level] || 'var(--text-subtle)'
+}
+function supTriageBadge(triageResult) {
+  const level = triageResult?.level || 'unassessed'
+  const color = _supplierTriageColor(level)
+  return `<span style="display:inline-block;padding:2px 7px;border-radius:3px;font-size:.75rem;font-weight:700;background:${color}22;color:${color};border:1px solid ${color}44">${SUP_TRIAGE_LEVEL_LABELS[level] || level}</span>`
+}
+function _triageSelectOptions(labels, current) {
+  return `<option value="">${t('supl_triageNotAnswered')}</option>` +
+    Object.entries(labels).map(([v, l]) => `<option value="${v}"${current === v ? ' selected' : ''}>${l}</option>`).join('')
 }
 
 async function renderSuppliers() {
@@ -13125,7 +14800,7 @@ async function switchSuppliersTab(tab) {
   _suppliersTab = tab
   const el = dom('suppliersTabContent')
   if (!el) return
-  el.innerHTML = '<p class="report-loading">Loading…</p>'
+  el.innerHTML = `<p class="report-loading">${t('ui_loading')}</p>`
 
   const res = await fetch('/suppliers', { headers: apiHeaders() })
   const list = res.ok ? await res.json() : []
@@ -13139,19 +14814,21 @@ async function switchSuppliersTab(tab) {
   if (tab === 'critical')   filtered = list.filter(s => s.criticality === 'critical' || s.criticality === 'high')
   if (tab === 'dataaccess') filtered = list.filter(s => s.dataAccess)
 
-  let filterType = '', filterCrit = '', filterStatus = ''
+  let filterType = '', filterCrit = '', filterStatus = '', filterTriage = ''
 
   function renderTable() {
     let rows = filtered.filter(s => {
       if (filterType   && s.type        !== filterType)   return false
       if (filterCrit   && s.criticality !== filterCrit)   return false
       if (filterStatus && s.status      !== filterStatus) return false
+      if (filterTriage && (s.triageResult?.level || 'unassessed') !== filterTriage) return false
       return true
     })
     return `
       <table class="bcm-table">
         <thead><tr>
           <th>Name</th><th>Type</th><th>Criticality</th><th>Status</th>
+          <th>${t('supl_triage')}</th>
           <th>Country</th><th>Next Audit</th><th>Audit Result</th><th>Actions</th>
         </tr></thead>
         <tbody>
@@ -13165,6 +14842,7 @@ async function switchSuppliersTab(tab) {
               <td>${escHtml(SUP_TYPE_LABELS[s.type] || s.type)}</td>
               <td>${supCritBadge(s.criticality)}</td>
               <td>${supStatusBadge(s.status)}</td>
+              <td>${supTriageBadge(s.triageResult)}</td>
               <td>${escHtml(s.country || '—')}</td>
               <td class="${overdue ? 'bcm-overdue' : ''}">${s.nextAuditDate || '—'}${overdue ? ' <i class="ph ph-warning-circle" title="Overdue!"></i>' : ''}</td>
               <td>${escHtml(SUP_AUDIT_LABELS[s.auditResult] || s.auditResult || '—')}</td>
@@ -13174,7 +14852,7 @@ async function switchSuppliersTab(tab) {
                 ${isAdmin ? `<button class="btn btn-danger btn-xs" onclick="deleteSupplier('${s.id}')"><i class="ph ph-trash"></i></button>` : ''}
               </td>
             </tr>`
-          }).join('') : `<tr><td colspan="8" class="dash-empty">No suppliers found</td></tr>`}
+          }).join('') : `<tr><td colspan="9" class="dash-empty">No suppliers found</td></tr>`}
         </tbody>
       </table>
     `
@@ -13195,6 +14873,10 @@ async function switchSuppliersTab(tab) {
         <option value="">${t('filter_allStatuses')}</option>
         ${Object.entries(SUP_STATUS_LABELS).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
       </select>
+      <select id="supFilterTriage" class="select" style="max-width:180px">
+        <option value="">${t('supl_triageAllLevels')}</option>
+        ${Object.entries(SUP_TRIAGE_LEVEL_LABELS).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
+      </select>
     </div>
     <div id="suppliersTable">${renderTable()}</div>
   `
@@ -13209,6 +14891,10 @@ async function switchSuppliersTab(tab) {
   })
   el.querySelector('#supFilterStatus')?.addEventListener('change', e => {
     filterStatus = e.target.value
+    el.querySelector('#suppliersTable').innerHTML = renderTable()
+  })
+  el.querySelector('#supFilterTriage')?.addEventListener('change', e => {
+    filterTriage = e.target.value
     el.querySelector('#suppliersTable').innerHTML = renderTable()
   })
 }
@@ -13231,36 +14917,36 @@ async function openSupplierForm(id = null) {
     <div class="training-form-page">
       <div class="training-form-header">
         <button class="btn btn-secondary btn-sm" onclick="switchSuppliersTab('${_suppliersTab}')">
-          <i class="ph ph-arrow-left"></i> Back to List
+          <i class="ph ph-arrow-left"></i> ${t('sup_backToList')}
         </button>
         <h3 class="training-form-title">
           <i class="ph ph-truck"></i>
-          ${isEdit ? 'Edit Supplier' : 'New Supplier'}
+          ${isEdit ? t('sup_editSupplier') : t('sup_newSupplier')}
         </h3>
       </div>
       <div class="training-form-body">
 
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-buildings"></i> Master Data</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-buildings"></i> ${t('sup_masterData')}</h4>
           <div class="form-group">
-            <label class="form-label">Name <span class="form-required">*</span></label>
-            <input id="supName" class="form-input" value="${escHtml(item?.name || '')}" placeholder="Company name">
+            <label class="form-label">${t('ui_name')} <span class="form-required">*</span></label>
+            <input id="supName" class="form-input" value="${escHtml(item?.name || '')}" placeholder="${t('sup_companyNamePh')}">
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Type</label>
+              <label class="form-label">${t('col_type')}</label>
               <select id="supType" class="select">
                 ${Object.entries(SUP_TYPE_LABELS).map(([v, l]) => `<option value="${v}"${item?.type === v ? ' selected' : ''}>${l}</option>`).join('')}
               </select>
             </div>
             <div class="form-group">
-              <label class="form-label">Criticality</label>
+              <label class="form-label">${t('assets_criticality')}</label>
               <select id="supCrit" class="select">
                 ${Object.entries(SUP_CRIT_LABELS).map(([v, l]) => `<option value="${v}"${item?.criticality === v ? ' selected' : ''}>${l}</option>`).join('')}
               </select>
             </div>
             <div class="form-group">
-              <label class="form-label">Status</label>
+              <label class="form-label">${t('col_status')}</label>
               <select id="supStatus" class="select">
                 ${Object.entries(SUP_STATUS_LABELS).map(([v, l]) => `<option value="${v}"${item?.status === v ? ' selected' : ''}>${l}</option>`).join('')}
               </select>
@@ -13268,103 +14954,126 @@ async function openSupplierForm(id = null) {
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Country (ISO Code)</label>
-              <input id="supCountry" class="form-input" value="${escHtml(item?.country || '')}" placeholder="e.g. DE, LU, US">
+              <label class="form-label">${t('sup_countryIso')}</label>
+              <input id="supCountry" class="form-input" value="${escHtml(item?.country || '')}" placeholder="${t('sup_countryPh')}">
             </div>
             <div class="form-group">
-              <label class="form-label">Website</label>
-              <input id="supWebsite" class="form-input" value="${escHtml(item?.website || '')}" placeholder="https://…">
-            </div>
-          </div>
-          <div class="form-row">
-            <div class="form-group">
-              <label class="form-label">Contact Person</label>
-              <input id="supContactName" class="form-input" value="${escHtml(item?.contactName || '')}" placeholder="Name">
-            </div>
-            <div class="form-group">
-              <label class="form-label">Contact E-Mail</label>
-              <input id="supContactEmail" class="form-input" type="email" value="${escHtml(item?.contactEmail || '')}" placeholder="email@supplier.com">
+              <label class="form-label">${t('ui_website')}</label>
+              <input id="supWebsite" class="form-input" value="${escHtml(item?.website || '')}" placeholder="${t('ui_urlPh')}">
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Internal Responsible Unit (OE)</label>
+              <label class="form-label">${t('sup_contactPerson')}</label>
+              <input id="supContactName" class="form-input" value="${escHtml(item?.contactName || '')}" placeholder="${t('ui_namePh')}">
+            </div>
+            <div class="form-group">
+              <label class="form-label">${t('sup_contactEmail')}</label>
+              <input id="supContactEmail" class="form-input" type="email" value="${escHtml(item?.contactEmail || '')}" placeholder="${t('sup_contactEmailPh')}">
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">${t('sup_internalOrgUnit')}</label>
               <select id="supOrgUnit" class="select">${ouOptsSup}</select>
             </div>
           </div>
           <div class="form-group">
-            <label class="form-label">Products / Services</label>
-            <textarea id="supProducts" class="form-input" rows="2" placeholder="Brief description of services provided">${escHtml(item?.products || '')}</textarea>
+            <label class="form-label">${t('sup_productsServices')}</label>
+            <textarea id="supProducts" class="form-input" rows="2" placeholder="${t('sup_productsPh')}">${escHtml(item?.products || '')}</textarea>
           </div>
           <div class="form-group">
-            <label class="form-label">Description</label>
-            <textarea id="supDescription" class="form-input" rows="2" placeholder="Further details about the supplier">${escHtml(item?.description || '')}</textarea>
+            <label class="form-label">${t('ui_description')}</label>
+            <textarea id="supDescription" class="form-input" rows="2" placeholder="${t('sup_descriptionPh')}">${escHtml(item?.description || '')}</textarea>
           </div>
         </div>
 
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-database"></i> Data Access & Privacy</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-database"></i> ${t('sup_dataAccessPrivacy')}</h4>
           <div class="form-group" style="display:flex;align-items:center;gap:10px">
             <label class="module-toggle">
               <input type="checkbox" id="supDataAccess" ${item?.dataAccess ? 'checked' : ''}>
               <span class="module-toggle-slider"></span>
             </label>
-            <span>Supplier has access to personal or confidential data</span>
+            <span>${t('sup_hasDataAccess')}</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Data Categories (comma-separated)</label>
-            <textarea id="supDataCategories" class="form-input" rows="2" placeholder="e.g. HR data, financial data, customer data">${escHtml((item?.dataCategories || []).join(', '))}</textarea>
+            <label class="form-label">${t('sup_dataCategoriesCsv')}</label>
+            <textarea id="supDataCategories" class="form-input" rows="2" placeholder="${t('sup_dataCategoriesPh')}">${escHtml((item?.dataCategories || []).join(', '))}</textarea>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Contract ID</label>
-              <input id="supContractId" class="form-input" value="${escHtml(item?.contractId || '')}" placeholder="Reference to contract">
+              <label class="form-label">${t('sup_contractId')}</label>
+              <input id="supContractId" class="form-input" value="${escHtml(item?.contractId || '')}" placeholder="${t('sup_contractIdPh')}">
             </div>
             <div class="form-group">
-              <label class="form-label">DPA Contract ID (GDPR Art. 28)</label>
-              <input id="supAvContractId" class="form-input" value="${escHtml(item?.avContractId || '')}" placeholder="Reference to DPA">
+              <label class="form-label">${t('sup_dpaContractId')}</label>
+              <input id="supAvContractId" class="form-input" value="${escHtml(item?.avContractId || '')}" placeholder="${t('sup_dpaContractIdPh')}">
             </div>
           </div>
         </div>
 
         <div class="training-form-section">
-          <h4 class="training-form-section-title"><i class="ph ph-clipboard-text"></i> Audit & Risk</h4>
+          <h4 class="training-form-section-title"><i class="ph ph-clipboard-text"></i> ${t('sup_auditRisk')}</h4>
           <div class="form-row">
             <div class="form-group">
-              <label class="form-label">Last Audit</label>
+              <label class="form-label">${t('sup_lastAudit')}</label>
               <input id="supLastAudit" type="date" class="form-input" value="${item?.lastAuditDate || ''}" style="color-scheme:dark">
             </div>
             <div class="form-group">
-              <label class="form-label">Next Audit</label>
+              <label class="form-label">${t('sup_nextAudit')}</label>
               <input id="supNextAudit" type="date" class="form-input" value="${item?.nextAuditDate || ''}" style="color-scheme:dark">
             </div>
             <div class="form-group">
-              <label class="form-label">Audit Result</label>
+              <label class="form-label">${t('sup_auditResult')}</label>
               <select id="supAuditResult" class="select">
                 ${Object.entries(SUP_AUDIT_LABELS).map(([v, l]) => `<option value="${v}"${item?.auditResult === v ? ' selected' : ''}>${l}</option>`).join('')}
               </select>
             </div>
           </div>
           <div class="form-group">
-            <label class="form-label">Risk Score (0–25)</label>
+            <label class="form-label">${t('sup_riskScore')}</label>
             <input id="supRiskScore" type="number" min="0" max="25" class="form-input" value="${item?.riskScore ?? 0}" style="max-width:120px">
           </div>
           <div class="form-group">
-            <label class="form-label">Security Requirements (comma-separated)</label>
-            <textarea id="supSecReqs" class="form-input" rows="2" placeholder="e.g. ISO 27001, SOC 2, NDA, GDPR compliance">${escHtml((item?.securityRequirements || []).join(', '))}</textarea>
+            <label class="form-label">${t('sup_secReqsCsv')}</label>
+            <textarea id="supSecReqs" class="form-input" rows="2" placeholder="${t('sup_secReqsPh')}">${escHtml((item?.securityRequirements || []).join(', '))}</textarea>
           </div>
           <div class="form-group">
-            <label class="form-label">Notes</label>
-            <textarea id="supNotes" class="form-input" rows="3" placeholder="Additional remarks about the supplier">${escHtml(item?.notes || '')}</textarea>
+            <label class="form-label">${t('ui_notes')}</label>
+            <textarea id="supNotes" class="form-input" rows="3" placeholder="${t('sup_notesPh')}">${escHtml(item?.notes || '')}</textarea>
           </div>
           ${renderLinksBlock('sup', item?.linkedControls || [], item?.linkedPolicies || [])}
         </div>
 
+        <div class="training-form-section">
+          <h4 class="training-form-section-title"><i class="ph ph-gauge"></i> ${t('supl_triageSection')} ${supTriageBadge(item?.triageResult)}</h4>
+          <p style="font-size:.82rem;color:var(--text-subtle);margin:0 0 12px">${t('supl_triageDesc')}</p>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">${t('supl_triagePii')}</label>
+              <select id="supTriagePii" class="select">${_triageSelectOptions(SUP_TRIAGE_PII_LABELS, item?.triage?.pii?.processes || '')}</select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">${t('supl_triageSoc2')}</label>
+              <select id="supTriageSoc2" class="select">${_triageSelectOptions(SUP_TRIAGE_SOC2_LABELS, item?.triage?.soc2?.status || '')}</select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">${t('supl_triageIso27001')}</label>
+              <select id="supTriageIso" class="select">${_triageSelectOptions(SUP_TRIAGE_ISO_LABELS, item?.triage?.iso27001?.status || '')}</select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">${t('supl_triageNotes')}</label>
+            <textarea id="supTriageNotes" class="form-input" rows="2">${escHtml(item?.triage?.notes || '')}</textarea>
+          </div>
+        </div>
+
       </div>
       <div class="training-form-footer">
-        <button class="btn btn-secondary" onclick="switchSuppliersTab('${_suppliersTab}')">Cancel</button>
+        <button class="btn btn-secondary" onclick="switchSuppliersTab('${_suppliersTab}')">${t('ui_cancel')}</button>
         <button class="btn btn-primary" onclick="saveSupplier('${id || ''}')">
-          <i class="ph ph-floppy-disk"></i> Save
+          <i class="ph ph-floppy-disk"></i> ${t('ui_save')}
         </button>
       </div>
     </div>
@@ -13398,6 +15107,14 @@ async function saveSupplier(id) {
     notes:                dom('supNotes')?.value                 || '',
     linkedControls:       getLinkedValues('sup', 'ctrl'),
     linkedPolicies:       getLinkedValues('sup', 'pol'),
+    triage: {
+      pii:      { processes: dom('supTriagePii')?.value || '' },
+      soc2:     { status: dom('supTriageSoc2')?.value || '' },
+      iso27001: { status: dom('supTriageIso')?.value || '' },
+      notes:      dom('supTriageNotes')?.value || '',
+      assessedAt: new Date().toISOString(),
+      assessedBy: getCurrentUser(),
+    },
   }
   if (!payload.name) { alert('Name is required'); return }
   const url    = id ? `/suppliers/${id}` : '/suppliers'
@@ -13433,7 +15150,7 @@ function _assessmentAnswersTable(a) {
       const ans = (a.answers || []).find(x => x.id === q.id)
       const val = ans?.value || '—'
       const display = q.type === 'yesno'
-        ? (val === 'yes' ? '✓ Ja' : val === 'no' ? '✗ Nein' : '—')
+        ? (val === 'yes' ? `✓ ${t('yes')}` : val === 'no' ? `✗ ${t('no')}` : '—')
         : escHtml(val)
       const color = q.type === 'yesno' ? (val === 'yes' ? 'var(--success-text)' : val === 'no' ? 'var(--danger-text)' : '') : ''
       return `<tr><td style="width:65%">${escHtml(q.text)}</td><td style="font-weight:600;color:${color}">${display}</td></tr>`
@@ -13449,7 +15166,7 @@ async function openSupplierAssessments(supplierId) {
   const canEdit = rank >= ROLE_RANK.editor
   const isAdmin = rank >= ROLE_RANK.admin
 
-  el.innerHTML = '<p class="report-loading">Loading…</p>'
+  el.innerHTML = `<p class="report-loading">${t('ui_loading')}</p>`
 
   const [supplierName, listRes] = await Promise.all([
     _getSupplierName(supplierId),
@@ -13458,11 +15175,11 @@ async function openSupplierAssessments(supplierId) {
   const list = listRes.ok ? await listRes.json() : []
 
   const STATUS_BADGE = {
-    pending:   '<span class="badge badge-warn">Pending</span>',
-    submitted: '<span class="badge badge-info">Submitted</span>',
-    reviewed:  '<span class="badge badge-success">Reviewed</span>',
-    accepted:  '<span class="badge badge-success">Accepted</span>',
-    rejected:  '<span class="badge badge-danger">Rejected</span>',
+    pending:   `<span class="badge badge-warn">${t('sup_statPending')}</span>`,
+    submitted: `<span class="badge badge-info">${t('sup_statSubmitted')}</span>`,
+    reviewed:  `<span class="badge badge-success">${t('sup_statReviewed')}</span>`,
+    accepted:  `<span class="badge badge-success">${t('sup_statAccepted')}</span>`,
+    rejected:  `<span class="badge badge-danger">${t('sup_statRejected')}</span>`,
   }
 
   const LANG_FLAG = { de: '🇩🇪', en: '🇬🇧', fr: '🇫🇷', nl: '🇳🇱' }
@@ -13479,8 +15196,8 @@ async function openSupplierAssessments(supplierId) {
       <td>${a.dueDate || '—'}</td>
       <td>${a.submittedAt ? new Date(a.submittedAt).toLocaleDateString('de-DE') : '—'}</td>
       <td style="white-space:nowrap">
-        ${a.status === 'pending' ? `<button class="btn btn-secondary btn-xs" title="Link kopieren" data-token="${a.token}" onclick="copyAssessmentLink(this)"><i class="ph ph-link"></i></button>` : ''}
-        ${(canEdit && a.status === 'submitted') ? `<button class="btn btn-primary btn-xs" onclick="openAssessmentReview('${a.id}')"><i class="ph ph-check-circle"></i> Review</button>` : ''}
+        ${a.status === 'pending' ? `<button class="btn btn-secondary btn-xs" title="${escHtml(t('sup_copyLink'))}" data-token="${a.token}" onclick="copyAssessmentLink(this)"><i class="ph ph-link"></i></button>` : ''}
+        ${(canEdit && a.status === 'submitted') ? `<button class="btn btn-primary btn-xs" onclick="openAssessmentReview('${a.id}')"><i class="ph ph-check-circle"></i> ${t('ui_review')}</button>` : ''}
         ${(canEdit && a.status !== 'pending') ? `<button class="btn btn-secondary btn-xs" onclick="openAssessmentDetail('${a.id}')"><i class="ph ph-eye"></i></button>` : ''}
         ${isAdmin ? `<button class="btn btn-danger btn-xs" onclick="deleteAssessment('${a.id}', '${supplierId}')"><i class="ph ph-trash"></i></button>` : ''}
       </td>
@@ -13491,22 +15208,22 @@ async function openSupplierAssessments(supplierId) {
     <div class="training-form-page">
       <div class="training-form-header">
         <button class="btn btn-secondary btn-sm" onclick="switchSuppliersTab('list')">
-          <i class="ph ph-arrow-left"></i> Back
+          <i class="ph ph-arrow-left"></i> ${t('ui_back')}
         </button>
-        <h3 style="margin:0">Self-Assessments: ${escHtml(supplierName)}</h3>
+        <h3 style="margin:0">${t('sup_selfAssessments')}: ${escHtml(supplierName)}</h3>
         ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="openCreateAssessment('${supplierId}')">
-          <i class="ph ph-plus"></i> New Assessment Link
+          <i class="ph ph-plus"></i> ${t('sup_newAssessmentLink')}
         </button>` : ''}
       </div>
 
       ${list.length ? `
         <table class="bcm-table" style="margin-top:16px">
           <thead><tr>
-            <th>Title</th><th>Status</th><th>Score</th><th>Due Date</th><th>Submitted</th><th>Actions</th>
+            <th>${t('ui_title')}</th><th>${t('col_status')}</th><th>${t('ui_score')}</th><th>${t('ui_dueDate')}</th><th>${t('ui_submittedOn')}</th><th>${t('ui_actions')}</th>
           </tr></thead>
           <tbody>${rows}</tbody>
         </table>
-      ` : `<p class="dash-empty" style="margin-top:24px">No assessments yet. Create one to generate a link for the supplier.</p>`}
+      ` : `<p class="dash-empty" style="margin-top:24px">${t('sup_noAssessments')}</p>`}
     </div>`
 }
 
@@ -13519,12 +15236,12 @@ async function openCreateAssessment(supplierId) {
     <div class="training-form-page">
       <div class="training-form-header">
         <button class="btn btn-secondary btn-sm" onclick="openSupplierAssessments('${supplierId}')">
-          <i class="ph ph-arrow-left"></i> Back
+          <i class="ph ph-arrow-left"></i> ${t('ui_back')}
         </button>
-        <h3 style="margin:0">New Assessment Link — ${escHtml(supplierName)}</h3>
+        <h3 style="margin:0">${t('sup_newAssessmentLinkTitle', { supplier: escHtml(supplierName) })}</h3>
       </div>
       <div class="form-grid" style="margin-top:20px;max-width:600px">
-        <label class="form-label">Language</label>
+        <label class="form-label">${t('sup_language')}</label>
         <select id="assLanguage" class="form-select" onchange="updateAssTitle(this)">
           <option value="de">🇩🇪 Deutsch</option>
           <option value="en">🇬🇧 English</option>
@@ -13532,20 +15249,20 @@ async function openCreateAssessment(supplierId) {
           <option value="nl">🇳🇱 Nederlands</option>
         </select>
 
-        <label class="form-label">Title</label>
+        <label class="form-label">${t('col_title')}</label>
         <input id="assTitle" class="form-input" value="Lieferanten-Selbstauskunft" />
 
-        <label class="form-label">Due Date (optional)</label>
+        <label class="form-label">${t('sup_dueDateOptional')}</label>
         <input id="assDueDate" type="date" class="form-input" />
 
-        <label class="form-label">Note to Supplier (optional)</label>
+        <label class="form-label">${t('sup_noteToSupplier')}</label>
         <textarea id="assNote" class="form-textarea" rows="2" placeholder="Bitte bis zum Fälligkeitsdatum ausfüllen."></textarea>
 
         <div style="display:flex;gap:10px;margin-top:8px">
           <button class="btn btn-primary" onclick="createAssessment('${supplierId}')">
-            <i class="ph ph-link"></i> Generate Link
+            <i class="ph ph-link"></i> ${t('sup_generateLink')}
           </button>
-          <button class="btn btn-secondary" onclick="openSupplierAssessments('${supplierId}')">Cancel</button>
+          <button class="btn btn-secondary" onclick="openSupplierAssessments('${supplierId}')">${t('ui_cancel')}</button>
         </div>
       </div>
     </div>`
@@ -13583,23 +15300,23 @@ async function createAssessment(supplierId) {
   el.innerHTML = `
     <div class="training-form-page">
       <div class="training-form-header">
-        <h3 style="margin:0"><i class="ph ph-check-circle" style="color:var(--success-text)"></i> Link generated!</h3>
+        <h3 style="margin:0"><i class="ph ph-check-circle" style="color:var(--success-text)"></i> ${t('sup_linkGenerated')}</h3>
       </div>
       <div class="dash-card" style="margin-top:20px;max-width:700px;padding:24px">
-        <p style="margin:0 0 8px;font-weight:600">Assessment link for ${escHtml(a.supplierName)}:</p>
+        <p style="margin:0 0 8px;font-weight:600">${t('sup_assessmentLinkFor', { supplier: escHtml(a.supplierName) })}</p>
         <div style="display:flex;gap:8px;align-items:center">
           <input type="text" class="form-input" id="assessLinkInput" value="${escHtml(link)}" readonly style="font-family:monospace;font-size:13px;flex:1" />
           <button class="btn btn-primary" data-token="${a.token}" onclick="copyAssessmentLink(this)">
-            <i class="ph ph-copy"></i> Copy
+            <i class="ph ph-copy"></i> ${t('sup_copyLink')}
           </button>
         </div>
         <p style="margin:12px 0 0;color:var(--text-subtle);font-size:13px">
-          Send this link to the supplier. No login required. The link stays active until the questionnaire is submitted.
+          ${t('sup_linkHint')}
         </p>
       </div>
       <div style="margin-top:16px;display:flex;gap:10px">
         <button class="btn btn-secondary" onclick="openSupplierAssessments('${supplierId}')">
-          <i class="ph ph-arrow-left"></i> Back to Assessments
+          <i class="ph ph-arrow-left"></i> ${t('sup_backToAssessments')}
         </button>
       </div>
     </div>`
@@ -13610,7 +15327,7 @@ function copyAssessmentLink(btn) {
   const link  = `${location.origin}/supplier-assessment/${token}`
   navigator.clipboard.writeText(link).then(() => {
     const old = btn.innerHTML
-    btn.innerHTML = '<i class="ph ph-check"></i> Copied!'
+    btn.innerHTML = `<i class="ph ph-check"></i> ${t('sup_copied')}`
     setTimeout(() => { btn.innerHTML = old }, 2000)
   }).catch(() => { prompt('Copy link:', link) })
 }
@@ -13627,17 +15344,17 @@ async function openAssessmentDetail(id) {
     <div class="training-form-page">
       <div class="training-form-header">
         <button class="btn btn-secondary btn-sm" onclick="openSupplierAssessments('${a.supplierId}')">
-          <i class="ph ph-arrow-left"></i> Back
+          <i class="ph ph-arrow-left"></i> ${t('ui_back')}
         </button>
         <h3 style="margin:0">${escHtml(a.title)} — ${escHtml(a.supplierName)}</h3>
         ${a.score !== null ? `<span style="font-size:1.4rem;font-weight:700;color:${scoreColor}">${a.score}%</span>` : ''}
       </div>
       ${a.reviewNote ? `<div class="dash-card" style="margin:12px 0;padding:14px 18px;border-left:4px solid var(--color-B300,#0052cc)">
-        <strong>Review Note:</strong> ${escHtml(a.reviewNote)}
+        <strong>${t('sup_reviewNote')}:</strong> ${escHtml(a.reviewNote)}
         ${a.reviewedBy ? `<span style="color:var(--text-subtle);font-size:12px;margin-left:8px">— ${escHtml(a.reviewedBy)}, ${new Date(a.reviewedAt).toLocaleDateString('de-DE')}</span>` : ''}
       </div>` : ''}
       <table class="bcm-table" style="margin-top:12px">
-        <thead><tr><th>Question</th><th>Answer</th></tr></thead>
+        <thead><tr><th>${t('sup_questionCol')}</th><th>${t('sup_answerCol')}</th></tr></thead>
         <tbody>${_assessmentAnswersTable(a)}</tbody>
       </table>
     </div>`
@@ -13655,29 +15372,29 @@ async function openAssessmentReview(id) {
     <div class="training-form-page">
       <div class="training-form-header">
         <button class="btn btn-secondary btn-sm" onclick="openSupplierAssessments('${a.supplierId}')">
-          <i class="ph ph-arrow-left"></i> Back
+          <i class="ph ph-arrow-left"></i> ${t('ui_back')}
         </button>
-        <h3 style="margin:0">Review: ${escHtml(a.title)} — ${escHtml(a.supplierName)}</h3>
-        ${a.score !== null ? `<span style="font-size:1.4rem;font-weight:700;color:${scoreColor}">Score: ${a.score}%</span>` : ''}
+        <h3 style="margin:0">${t('sup_reviewTitle', { title: escHtml(a.title), supplier: escHtml(a.supplierName) })}</h3>
+        ${a.score !== null ? `<span style="font-size:1.4rem;font-weight:700;color:${scoreColor}">${t('ui_score')}: ${a.score}%</span>` : ''}
       </div>
       <table class="bcm-table" style="margin:12px 0 20px">
-        <thead><tr><th>Question</th><th>Answer</th></tr></thead>
+        <thead><tr><th>${t('sup_questionCol')}</th><th>${t('sup_answerCol')}</th></tr></thead>
         <tbody>${_assessmentAnswersTable(a)}</tbody>
       </table>
       <div class="form-grid" style="max-width:600px">
-        <label class="form-label">Review Note</label>
-        <textarea id="assReviewNote" class="form-textarea" rows="3" placeholder="Bewertungskommentar…"></textarea>
-        <label class="form-label">Status</label>
+        <label class="form-label">${t('sup_reviewNote')}</label>
+        <textarea id="assReviewNote" class="form-textarea" rows="3" placeholder="${t('sup_reviewNotePh')}"></textarea>
+        <label class="form-label">${t('col_status')}</label>
         <select id="assReviewStatus" class="form-select">
-          <option value="reviewed">Reviewed</option>
-          <option value="accepted">Accepted</option>
-          <option value="rejected">Rejected</option>
+          <option value="reviewed">${t('sup_statReviewed')}</option>
+          <option value="accepted">${t('sup_statAccepted')}</option>
+          <option value="rejected">${t('sup_statRejected')}</option>
         </select>
         <div style="display:flex;gap:10px;margin-top:8px">
           <button class="btn btn-primary" onclick="submitAssessmentReview('${id}', '${a.supplierId}')">
-            <i class="ph ph-check"></i> Save Review
+            <i class="ph ph-check"></i> ${t('sup_saveReview')}
           </button>
-          <button class="btn btn-secondary" onclick="openSupplierAssessments('${a.supplierId}')">Cancel</button>
+          <button class="btn btn-secondary" onclick="openSupplierAssessments('${a.supplierId}')">${t('ui_cancel')}</button>
         </div>
       </div>
     </div>`
@@ -13945,7 +15662,7 @@ async function openDistributionDetail(id) {
       <h4 style="margin-bottom:12px"><i class="ph ph-plus"></i> ${t('ack_addManual')}</h4>
       <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end">
         <div>
-          <label class="form-label">E-Mail</label>
+          <label class="form-label">${t('ui_email')}</label>
           <input type="email" id="manAckEmail" class="form-input" placeholder="alice@firma.de"/>
         </div>
         <div>

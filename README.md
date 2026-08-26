@@ -1,11 +1,11 @@
-<!-- © 2026 Claude Hecker — ISMS Builder V 1.32.0 — AGPL-3.0 -->
+<!-- © 2026 Claude Hecker — ISMS Builder V 1.37.5.3 — AGPL-3.0 -->
 ![ISMS Builder Banner](isms-builder-banner.png)
 # ISMS Builder
 
 **Self-hosted Information Security Management System — open source, no cloud required**
 
 [![CI](https://github.com/coolstartnow/isms-builder/actions/workflows/ci.yml/badge.svg)](https://github.com/coolstartnow/isms-builder/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-192%20passing-brightgreen)](https://github.com/coolstartnow/isms-builder/actions)
+[![Tests](https://img.shields.io/badge/tests-423%20passing-brightgreen)](https://github.com/coolstartnow/isms-builder/actions)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![Version](docs/badges/version.svg)](CHANGELOG.md)
@@ -16,6 +16,19 @@
      IP address to third parties (incl. US-based servers — GDPR Art. 44 ff.).
      For 100% GDPR-compliant self-hosted documentation, replace these four badge
      lines with their local equivalents from docs/badges/ or remove them entirely. -->
+
+---
+
+> ## ⚠️ Security Warning: Fake repositories and copies distributing malware
+> ISMS Builder has **no packaged "releases", installers, or downloadable ZIP files** — the only
+> legitimate source is this repository, cloned or downloaded directly from GitHub as plain
+> source code. We are aware of at least one **malicious repository impersonating this project**
+> (fake README, fake "Download" button linking to a ZIP disguised as a screenshot, containing a
+> Windows malware loader — `.cmd` → `.exe` → Lua-DLL payload chain). **Do not download or run any
+> "isms_builder" ZIP/installer/exe from anywhere other than this repository.**
+> If you find a suspicious repo or site impersonating this project, please open an
+> [issue](https://github.com/coolstartnow/isms-builder/issues) or a
+> [discussion](https://github.com/coolstartnow/isms-builder/discussions) so we can flag it.
 
 ---
 
@@ -34,6 +47,37 @@ It covers the full compliance lifecycle — from policy authoring to audit evide
 **No cloud. No SaaS fees. Your data stays on your server.**
 
 > Designed for SMEs, IT teams, and consultants who need a real ISMS tool without a five-figure vendor contract.
+
+---
+
+## Intended Use and Scope
+
+This project began as a working tool for a single ISMS practitioner and grew from there. It is
+open source because the work may be useful to others — not because it is a commercial product in
+disguise. Being explicit about that helps you decide whether it fits your situation.
+
+**What it is built for.** A small ISMS team — often one person, sometimes a handful — that
+authors and maintains the documentation of a management system: policies, risks, assets,
+controls, evidence. The number of people who *need an account* is expected to stay small.
+Reaching a large audience works without accounts: policy acknowledgements are sent as
+token-based links, so recipients read and confirm a document without ever logging in, and
+without appearing in any user list.
+
+**What it expects of you.** ISMS Builder is self-hosted, and everything that follows from that
+is yours: deployment, TLS, hardening, backups, updates, access control, and the data protection
+obligations for whatever you store in it. The project ships a reasonable default configuration,
+not a managed service.
+
+**What it is not.** There is no hosted SaaS offering, no commercial support contract, and no
+service-level agreement. It is not a multi-tenant hosting product. It does not certify you
+against any standard, and it is not legal advice — it helps you organise and evidence the work,
+but the assessment remains yours and your auditor's.
+
+**Who maintains it.** One person, alongside a full-time job. Issues and discussions are read and
+answered, usually within days; security reports are prioritised. Feature requests are welcome and
+genuinely shape the roadmap, but they compete for limited evenings. If your organisation depends
+on a fixed timeline or guaranteed response, a commercial vendor is the honest recommendation —
+and that is not a reason to avoid the project, only a reason to plan realistically.
 
 ---
 
@@ -68,7 +112,7 @@ It covers the full compliance lifecycle — from policy authoring to audit evide
 | **Risk Management** | Risk register, treatment plans, auditor role | ISO 27001 §6.1 |
 | **Security Goals** | KPI tracking with progress bars, calendar integration | ISO 27001 §6.2 |
 | **GDPR & Privacy** | VVT, AV-contracts, DSFA, TOMs, DSAR queue, 72h-timer, deletion log with email alerts | DSGVO Art. 13–35 |
-| **Asset Management** | Asset register, classification levels, EoL tracking | ISO 27001 A.5.9–5.12 |
+| **Asset Management** | Asset register, editable asset types, protection goals (CIA + authenticity) with dependency inheritance, classification levels, EoL tracking | ISO 27001 A.5.9–5.12 |
 | **BCM / BCP** | Business Impact Analysis, continuity plans, exercises | ISO 27001 A.5.29–5.30 / NIS2 |
 | **Training Records** | Training catalogue, completion tracking, certificate upload | ISO 27001 A.6.3 |
 | **Supplier Management** | Vendor register, audit scheduling, risk assessment | ISO 27001 A.5.19–5.22 |
@@ -125,15 +169,30 @@ npm start                     # http://localhost:3000
 
 Login with **`admin@example.com` / `adminpass`**. On first login you will be prompted to choose your **demo data language** (🇩🇪 DE / 🇬🇧 EN / 🇫🇷 FR / 🇳🇱 NL) or start with an empty system. Change the admin password immediately after.
 
-For production use with HTTPS and SQLite:
+For production use with HTTPS:
 
 ```bash
 # .env
 JWT_SECRET=your-very-long-random-secret
-STORAGE_BACKEND=sqlite
+STORAGE_BACKEND=json
 SSL_CERT_FILE=/etc/ssl/certs/your.crt
 SSL_KEY_FILE=/etc/ssl/private/your.key
 ```
+
+**Going live after evaluating with demo data?** Run the interactive production-prep tool instead
+of starting from a fresh install — it clears demo/test content module by module (or all at once),
+so any real data you've already entered (e.g. risks, assets) doesn't have to be re-entered:
+
+```bash
+bash stop.sh
+node scripts/prepare-production.js
+bash start.sh
+```
+
+It always creates a backup (`data.bak.<timestamp>/`, next to your `data/` directory) before
+changing anything, and never touches `STORAGE_BACKEND` — unlike the in-app "Demo Reset" admin
+action, which is meant for the demo instance and still switches to `sqlite` for historical reasons
+(see [Issue #42](https://github.com/coolstartnow/isms-builder/issues/42)).
 
 ---
 
@@ -213,7 +272,8 @@ See [`docs/architecture/`](docs/architecture/) for C4 diagrams, full data model,
 > relation to any production or demo data.
 
 ```bash
-npm test                  # runs all 265 tests
+npm test                  # runs all 423 tests
+npm run preflight         # exactly what CI gates on (tests + pinning + audit)
 npm test -- --verbose     # with test names
 ```
 
@@ -228,7 +288,10 @@ Contributions are very welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for:
 - Development setup (5 minutes to first test run)
 - Code style and conventions
 - How to open a good issue or PR
-- Security vulnerability reporting
+
+**Found a security issue?** Please do not open a public issue — use
+[private vulnerability reporting](https://github.com/coolstartnow/isms-builder/security/advisories/new).
+[SECURITY.md](SECURITY.md) describes the scope, the safe harbour, and what to realistically expect.
 
 **Good first issues** are labelled [`good first issue`](https://github.com/coolstartnow/isms-builder/issues?q=label%3A%22good+first+issue%22) in the issue tracker.
 
@@ -242,20 +305,22 @@ Contributions are very welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for:
 | ✅ Done | SQLite backend, Docker, CI/CD |
 | ✅ Done | GDPR deletion log email alerts |
 | ✅ Done | Multilingual demo bundles (DE / EN / FR / NL) |
-| ✅ Done | Audit Findings module with action plans (V 1.32.0) |
-| ✅ Done | FR/NL Guidance translations + admin language configuration (V 1.32.0) |
-| ✅ Done | MariaDB/MySQL backend (`STORAGE_BACKEND=mariadb`, V 1.34.1) |
-| ✅ Done | Scanner → Risk draft (Greenbone/OpenVAS XML + PDF import, V 1.33.0) |
-| ✅ Done | Policy Acknowledgement — staff confirm policies digitally with audit trail (V 1.35.0) |
-| ✅ Done | Guidance CRUD — create, edit and upload own documentation (V 1.35.0) |
-| ✅ Done | Guidance Search — cross-category full-text search with excerpt (V 1.35.0) |
+| ✅ Done | Audit Findings module with action plans (V 1.37.2.0) |
+| ✅ Done | FR/NL Guidance translations + admin language configuration (V 1.37.2.0) |
+| ✅ Done | MariaDB/MySQL backend (`STORAGE_BACKEND=mariadb`, V 1.37.2.1) |
+| ✅ Done | Scanner → Risk draft (Greenbone/OpenVAS XML + PDF import, V 1.37.2.0) |
+| ✅ Done | Policy Acknowledgement — staff confirm policies digitally with audit trail (V 1.37.2.0) |
+| ✅ Done | Guidance CRUD — create, edit and upload own documentation (V 1.37.2.0) |
+| ✅ Done | Guidance Search — cross-category full-text search with excerpt (V 1.37.2.0) |
+| ✅ Done | Asset protection goals — CIA + authenticity (1–4), dependencies and BSI maximum-principle inheritance (V 1.37.2.0) |
+| ✅ Done | NIS2 Art. 21 governance checklist (30 items) and Art. 23 reporting deadlines with automatic alerts (V 1.37.2.0) |
+| ✅ Done | PostgreSQL backend (`STORAGE_BACKEND=pg`) — same Knex store layer as MariaDB, verified against a real PostgreSQL 17 instance incl. full `docker compose` path (V 1.37.5) |
+| ✅ Done | ownCloud / Nextcloud integration — approved policies auto-published as PDF via WebDAV, optional favorite/public-link visibility, live-verified against a real NextcloudPi instance (#66, V 1.37.5.1) |
 | 🔜 Next | AI Policy Assistant — Ollama drafts policy content from title + framework |
 | 🔜 Next | Scheduled Reports — weekly/monthly compliance report delivered by email |
-| 🔜 Next | PostgreSQL backend |
 | 🔜 Next | Audit-log anomaly detection (LLM batch) |
 | 🚀 Later | Quantitative risk scoring (€-values, FAIR-inspired) |
 | 🚀 Later | Auditor collaboration portal — external read-only access for auditors |
-| 🚀 Later | ownCloud / Nextcloud integration |
 | 🚀 Later | Policy gap analysis (LLM) |
 | 🏁 V 2.x | Configurable Guidance categories — admins define custom categories (e.g. workflows, org documents) |
 

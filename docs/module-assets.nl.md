@@ -36,13 +36,75 @@ Typische asset-categorieën:
 
 Velden:
 - **Naam** — unieke benaming (bijv. « Productiedatabaseserver »)
-- **Type** — categorie (Hardware, Software, Gegevens, Personen, Proces, Faciliteit)
+- **Type** — bijv. Server, SaaS-toepassing, Database. De lijst is gegroepeerd per categorie (Hardware, Software, Gegevens, Diensten, Faciliteiten) en is aanpasbaar.
 - **Eigenaar** — wie is verantwoordelijk?
 - **Afdeling / Organisatorische eenheid**
 - **Classificatie** — vertrouwelijkheid: `public` / `internal` / `confidential` / `secret`
 - **Kritikaliteit** — `low` / `medium` / `high` / `critical`
 - **Beschrijving** — wat is dit asset, waar bevindt het zich?
 - **Gekoppelde risico's** — welke risico's betreffen dit asset?
+
+---
+
+## Bedrijfsmiddeltypen aanpassen
+
+**Administratie → Lijsten → Bedrijfsmiddeltypen** (alleen beheer)
+
+De meegeleverde typen zijn een uitgangspunt, geen vaste lijst. Ze kunnen worden hernoemd,
+aangevuld en verwijderd; elk type hoort bij een van de vijf categorieën.
+
+Er gelden twee waarborgen:
+
+- **Een type dat nog in gebruik is, kan niet worden verwijderd.** Het systeem noemt het type en
+  het aantal betrokken bedrijfsmiddelen. Wijs ze eerst opnieuw toe, verwijder daarna.
+- **Bij het opslaan van een bedrijfsmiddel wordt het type gecontroleerd.** Een onbekend type
+  wordt geweigerd, zodat een typefout niet als eigen type in de gegevens belandt.
+
+Bestaande bedrijfsmiddelen behouden hun type, ook als dat later uit de lijst verdwijnt; in het
+formulier verschijnt het als "Onbekend type", zodat het bij bewerken niet stilzwijgend verloren
+gaat.
+
+Met **Herstellen** keert de lijst terug naar de standaardwaarden.
+
+### Beschermingsdoelen per type instellen
+
+Elk type kan vertrouwelijkheid, integriteit, beschikbaarheid en authenticiteit vastleggen
+(niveaus 1–4). Bedrijfsmiddelen van dat type nemen die waarden over zonder ze afzonderlijk te
+onderhouden.
+
+Drie regels zijn daarbij van belang:
+
+- **De standaard werkt per doel.** Een type „Database" kan alleen de vertrouwelijkheid op 4
+  zetten; integriteit en beschikbaarheid blijven dan bij het bedrijfsmiddel zelf.
+- **De koppeling blijft bestaan.** Een latere correctie op het type geldt onmiddellijk voor alle
+  bedrijfsmiddelen die deze niet hebben overschreven — het is geen eenmalige startwaarde.
+- **Afwijken kan** met de schakelaar „Beschermingsdoelen los van het type instellen". Zolang die
+  uit staat, zijn de vier velden vergrendeld en tonen ze de waarde van het type.
+
+**Samenspel met afhankelijkheden:** de overerving volgens het maximumprincipe gaat nog steeds
+voor. Hangt een bedrijfsmiddel met een hoge beschermingsbehoefte af van een ander, dan wordt dat
+andere verhoogd — ook als de waarde daar bewust lager is gezet. Dat is bedoeld: een server waarop
+een kritieke toepassing draait, is niet minder beschermenswaardig dan de toepassing zelf. Het
+formulier toont dan welk bedrijfsmiddel de waarde verhoogt.
+
+---
+
+### Talen: wat wordt vertaald en wat niet
+
+Dit is een bewuste keuze, geen tekortkoming:
+
+- **De 24 meegeleverde typen zijn vertaald in alle interfacetalen** (DE/EN/FR/NL) en verschijnen
+  in de taal die elke gebruiker heeft ingesteld.
+- **Een zelf aangemaakt type wordt niet vertaald.** Het verschijnt bij iedere gebruiker precies
+  zoals het is ingevoerd. De toepassing kan geen vertaling verzinnen voor een term die zij niet
+  kent.
+- **Het hernoemen van een meegeleverd type laat ook de vertaling vervallen.** Vanaf dat moment
+  geldt de ingevoerde tekst — anders zou uw wijziging in andere talen stilzwijgend worden
+  overschreven.
+
+Heeft u een meertalig personeelsbestand en maakt u eigen typen aan, spreek dan één taal af
+waarin typebenamingen worden onderhouden — meestal de bedrijfstaal. Herstellen naar de
+standaardwaarden zet ook de vertalingen terug.
 
 ---
 

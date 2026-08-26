@@ -53,13 +53,16 @@ const DEFAULTS = {
   smtpSettings: {
     host: '', port: 587, secure: false, user: '', pass: '', from: '',
   },
+  webdavSettings: {
+    enabled: false, baseUrl: '', username: '', appPassword: '', folder: 'ISMS-Richtlinien',
+  },
   splashScreen: {
     enabled: true, duration: 7,
   },
   languageConfig: {
     available: ['de', 'en', 'fr', 'nl'], default: 'en',
   },
-  navOrder: ['dashboard','soa','guidance','goals','risk','legal','incident','gdpr','training','assets','governance','bcm','suppliers','reports','calendar','settings','admin'],
+  navOrder: ['dashboard','soa','guidance','goals','risk','legal','incident','gdpr','training','assets','governance','nis2','bcm','suppliers','policy-acks','reports','calendar','settings','admin'],
   emailNotifications: {
     enabled: false, adminEmail: '', risks: true, dsar: true,
     gdprIncidents: true, deletionLog: true, bcm: true, contracts: true,
@@ -75,7 +78,7 @@ const DEFAULTS = {
 
 const DEEP_KEYS = [
   'modules', 'soaFrameworks', 'cisoSettings', 'gdpoSettings', 'icsSettings',
-  'revisionSettings', 'qmSettings', 'emailNotifications', 'smtpSettings',
+  'revisionSettings', 'qmSettings', 'emailNotifications', 'smtpSettings', 'webdavSettings',
 ]
 
 function _deepMerge(current, patch) {
