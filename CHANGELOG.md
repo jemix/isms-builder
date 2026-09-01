@@ -10,6 +10,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [1.40.2] — 2026-08-30
+
+### Fixed
+- **Audit Findings fehlten komplett in der Volltextsuche** ([#72](https://github.com/coolstartnow/isms-builder/discussions/72), gemeldet von @pcyber-code). `reindexAll()` in `server/ai/embeddingStore.js` (semantische Suche) und der Keyword-Fallback in `server/ai/lexicalSearch.js` iterierten über alle anderen Module (Templates, Risks, Goals, Guidance, Training, Assets, Suppliers, BCM), aber nicht über `findingStore`. Findings (IST/SOLL/Risiko/Empfehlung-Inhalte) waren dadurch über die Topbar-Suche nicht auffindbar — weder mit noch ohne laufendes Ollama. Betrifft besonders größere Audit-Datensätze (im gemeldeten Fall 161 Findings aus einem NIS2-Gap-Assessment). Beide Suchpfade indizieren Findings jetzt mit `title`, `observation`, `requirement`, `recommendation` und `auditedArea`.
+- **Dokument verschwand kurz nach dem Öffnen wieder** ([#74](https://github.com/coolstartnow/isms-builder/issues/74)). `selectType()` lädt den Dokumentenbaum asynchron per Server-Roundtrip nach und leert danach den Editor (Wechsel des Dokumententyps). Zwei Aufrufstellen (Sidebar-Baum-Klick, `createFromModal()`) riefen `loadTemplate()` synchron direkt danach bzw. nach einem festen `setTimeout(…, 300)` auf — lief die Baum-Aktualisierung langsamer, überschrieb `selectType()` das gerade geöffnete bzw. neu angelegte Dokument wieder. Beide Stellen warten jetzt auf das Promise von `selectType()`, bevor `loadTemplate()` läuft.
+
+## [1.40.0] — 2026-08-26
+
+### Added
+- **Docker-Image als GitHub Package** ([#71](https://github.com/coolstartnow/isms-builder/pull/71), beigesteuert von @bucherfa) — nach jedem Release wird das Image automatisch nach `ghcr.io/coolstartnow/isms-builder` veröffentlicht (`:<version>` und `:latest`, `linux/amd64` + `linux/arm64`), bisher musste jeder Betreiber es selbst aus dem Dockerfile bauen. Vor der Freigabe wird der Container gestartet und auf Erreichbarkeit geprüft; jedes Image hat eine signierte Build-Provenance (`gh attestation verify`). Neuer Job `docker-image` in `.github/workflows/release.yml`; `docker-compose.yml` nutzt jetzt standardmäßig das fertige Image, der lokale Build bleibt als auskommentierter `build`-Block erhalten.
+
+### Changed
+- **"Templates" in "Documents" umbenannt (UI, Stage 1 von [#62](https://github.com/coolstartnow/isms-builder/issues/62))** — gemeldet von @jasc76 in [#60](https://github.com/coolstartnow/isms-builder/issues/60): die Objekte tragen Owner, Version, Review-Datum, einen Freigabe-Lebenszyklus und werden an Mitarbeitende zur Bestätigung verteilt — das ist die Definition eines gelenkten Dokuments nach ISO 27001 Kapitel 7.5, keine Vorlage. Umbenannt sind ausschließlich UI-Texte und Übersetzungen (alle vier Sprachen DE/EN/FR/NL): Sidebar, Dashboard, Admin-Panel, Reports, Einstellungen, Kalender, Dialoge und Meldungen. IDs, API-Routen (`/template/:type/:id`), Datenmodell und Store-Dateien bleiben bewusst unverändert — Stage 2 (Daten-/API-Umbenennung inkl. Migration bestehender IDs) folgt erst zusammen mit der ohnehin geplanten Datenbank-Migration, damit Bestandsdaten nur einmal statt zweimal angefasst werden.
+
+  Dabei zwei unabhängige, vorbestehende Anzeigefehler gefunden und mitbehoben: der Modal-Titel beim Anlegen eines neuen Dokuments bzw. einer Kind-Seite wurde unabhängig von der UI-Sprache immer mit hartcodiertem Englisch überschrieben (`openModal()`); und die SoA-Übersicht zeigte durch eine überzählige geschweifte Klammer im Template-Literal "0 Anwendbar}" statt "0 Anwendbar" an.
+
 ## [1.37.5.3] — 2026-08-25
 
 ### Fixed
